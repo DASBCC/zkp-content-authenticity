@@ -116,7 +116,7 @@ export function RecordView({ record, hash, config }: { record: ContentRecord; ha
     <div className="result-heading"><span className="result-icon"><Icon name={record.exists ? "shield" : "search"} size={26}/></span><div><span className="eyebrow">RESULTADO DE LA CONSULTA</span><h2>{record.exists ? "Registro encontrado" : "Sin registro"}</h2></div></div>
     <p>{record.exists ? "Se encontró un registro aceptado por el protocolo para los bytes exactos de este archivo." : "No se encontró un registro aceptado para los bytes exactos del archivo."}</p>
     <Value label="Huella Poseidon · contentHash" value={hash}/>
-    {record.exists && <div className="record-grid"><div><span>Fecha del registro</span><strong>{new Date(Number(record.registeredAt) * 1000).toLocaleString("es")}</strong></div><div><span>Versión del protocolo</span><strong>v{record.protocolVersion.toString()}</strong></div><div><span>Cuenta registradora</span><code title={record.registrant}>{short(record.registrant)}</code></div></div>}
+    {record.exists && <div className="record-grid"><div><span>Fecha del registro</span><strong>{new Date(Number(record.registeredAt) * 1000).toLocaleString("es")}</strong></div><div><span>Versión del protocolo</span><strong>v{record.protocolVersion.toString()}</strong></div></div>}
     <Value label={"Contrato consultado · " + config.network + " / " + config.chainId} value={config.registryAddress}/>
   </section>;
 }

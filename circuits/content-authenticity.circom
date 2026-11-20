@@ -6,14 +6,11 @@ include "circomlib/circuits/eddsaposeidon.circom";
 
 // La entrada principal se genera a partir de los parámetros centralizados de src/protocol.mjs.
 template ContentAuthenticity(depth, version, domain) {
-    // Estas ocho señales son públicas y su orden es parte de la versión del protocolo.
+    // Estas cinco señales son públicas y su orden es parte de la versión del protocolo.
     signal input contentHash;
     signal input protocolVersion;
     signal input authorizedSourcesRoot;
     signal input nullifier;
-    signal input registrant;
-    signal input chainId;
-    signal input registryAddress;
     signal input protocolDomain;
 
     // La identidad de la fuente, su firma y su ruta permanecen dentro del testigo privado.
@@ -29,15 +26,6 @@ template ContentAuthenticity(depth, version, domain) {
 
     protocolVersion === version;
     protocolDomain === domain;
-    component registrantBits = Num2Bits(160);
-    registrantBits.in <== registrant;
-    component registryBits = Num2Bits(160);
-    registryBits.in <== registryAddress;
-    component chainBits = Num2Bits(64);
-    chainBits.in <== chainId;
-    component chainZero = IsZero();
-    chainZero.in <== chainId;
-    chainZero.out === 0;
     component sourceZero = IsZero();
     sourceZero.in <== sourceId;
     sourceZero.out === 0;
@@ -53,11 +41,8 @@ template ContentAuthenticity(depth, version, domain) {
     base.inputs[1] <== protocolVersion;
     base.inputs[2] <== sourceId;
     base.inputs[3] <== nonce;
-    component context = Poseidon(4);
-    context.inputs[0] <== registrant;
-    context.inputs[1] <== chainId;
-    context.inputs[2] <== registryAddress;
-    context.inputs[3] <== protocolDomain;
+    component context = Poseidon(1);
+    context.inputs[0] <== protocolDomain;
     component message = Poseidon(2);
     message.inputs[0] <== base.out;
     message.inputs[1] <== context.out;
@@ -106,12 +91,10 @@ template ContentAuthenticity(depth, version, domain) {
     }
     nodes[depth] === authorizedSourcesRoot;
 
-    // El contrato consume esta huella para impedir reutilizar la autorización en la misma cadena y registro.
-    component consumed = Poseidon(5);
+    // Cada registro consume esta huella para impedir reutilizar la autorización.
+    component consumed = Poseidon(3);
     consumed.inputs[0] <== sourceId;
     consumed.inputs[1] <== nonce;
     consumed.inputs[2] <== protocolVersion;
-    consumed.inputs[3] <== chainId;
-    consumed.inputs[4] <== registryAddress;
     consumed.out === nullifier;
 }

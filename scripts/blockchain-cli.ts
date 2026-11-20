@@ -18,7 +18,7 @@ import { createProofInputs, ensureZkArtifacts, generateProof } from "../src/zkp.
 const COMMANDS = ["deploy", "root", "disable", "config", "check", "operation", "register", "query", "demo"];
 const OPTIONS = {
   network: { type: "string" }, deployment: { type: "string" }, sources: { type: "string" },
-  root: { type: "string" }, "source-id": { type: "string" }, registrant: { type: "string" },
+  root: { type: "string" }, "source-id": { type: "string" },
   input: { type: "string" }, file: { type: "string" }, hash: { type: "string" }, out: { type: "string" },
   help: { type: "boolean" },
 } as const;
@@ -112,7 +112,7 @@ async function run() {
   const command = process.argv[2];
   const { values } = parseArgs({ args: process.argv.slice(3), options: OPTIONS, strict: true });
   if (command === "--help" || values.help) {
-    console.log("Uso: blockchain-cli <deploy|root|disable|config|check|operation|register|query|demo> [--network localhost|amoy] [--deployment archivo.json] [--sources fuentes.json] [--root decimal] [--source-id decimal] [--registrant direccion] [--input prueba.json] [--file multimedia] [--hash decimal] [--out salida.json]");
+    console.log("Uso: blockchain-cli <deploy|root|disable|config|check|operation|register|query|demo> [--network localhost|amoy] [--deployment archivo.json] [--sources fuentes.json] [--root decimal] [--source-id decimal] [--input prueba.json] [--file multimedia] [--hash decimal] [--out salida.json]");
     return;
   }
   if (!COMMANDS.includes(command)) throw new Error("Comando blockchain desconocido; utiliza --help");
@@ -143,7 +143,7 @@ async function run() {
       await output(result, values.out);
     } else if (command === "operation") {
       const filename = required(values.out, "out");
-      const operation = await createRegistrationOperation(connection, deployment.registryAddress, required(values["source-id"], "source-id"), values.registrant);
+      const operation = await createRegistrationOperation(connection, deployment.registryAddress, required(values["source-id"], "source-id"));
       await output(operation, filename);
       await output({ operationFile: filename, context: operation.context });
     } else if (command === "register") {

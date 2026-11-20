@@ -19,9 +19,6 @@ template AuthorizationCompatibility() {
     signal input protocolVersion;
     signal input sourceId;
     signal input nonce;
-    signal input registrant;
-    signal input chainId;
-    signal input registryAddress;
     signal input protocolDomain;
     signal input authorizationHash;
     signal input operationContext;
@@ -36,12 +33,9 @@ template AuthorizationCompatibility() {
     base.inputs[3] <== nonce;
     base.out === authorizationHash;
 
-    // Compromiso del contexto: registrante, red, registro y dominio.
-    component context = Poseidon(4);
-    context.inputs[0] <== registrant;
-    context.inputs[1] <== chainId;
-    context.inputs[2] <== registryAddress;
-    context.inputs[3] <== protocolDomain;
+    // Compromiso del dominio, independiente de cuentas y despliegues.
+    component context = Poseidon(1);
+    context.inputs[0] <== protocolDomain;
     context.out === operationContext;
 
     // Une ambos compromisos y exige que el resultado sea el mensaje M firmado.

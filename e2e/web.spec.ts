@@ -31,6 +31,7 @@ test("prepara el sistema, genera Groth16 y registra una imagen desde el sitio", 
   await expect(page.getByRole("button", { name: "Confirmar registro" })).toBeEnabled({ timeout: 30_000 });
   await page.getByRole("button", { name: "Confirmar registro" }).click();
   await expect(page.getByRole("heading", { name: "Registro encontrado" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Cuenta registradora", { exact: true })).toHaveCount(0);
   await page.getByText("Prueba pública y métricas", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Descargar comprobante" })).toBeVisible();
   expect(errors).toEqual([]);

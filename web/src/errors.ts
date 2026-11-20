@@ -4,7 +4,7 @@
 const MESSAGES: Record<string, string> = {
   WalletMissing: "No se encontró una wallet EVM. Instala una wallet compatible, como MetaMask.",
   WalletDisconnected: "Conecta tu wallet para continuar.", WrongChain: "La wallet está conectada a otra red. Cambia a la red del registro.",
-  WrongRegistrant: "La cuenta actual no corresponde al registrante de esta prueba.", WrongRegistry: "La prueba corresponde a otro contrato.",
+  WalletChanged: "La cuenta de la wallet cambió durante la operación. Inténtalo de nuevo.",
   ContentAlreadyRegistered: "Estos bytes ya tienen un registro aceptado.", DUPLICATE_CONTENT: "Estos bytes ya tienen un registro aceptado.",
   NullifierAlreadyUsed: "La autorización ya fue utilizada. Solicita una nueva.", AuthorizationRootDisabled: "La raíz de autorización está deshabilitada.",
   UnauthorizedRoot: "El conjunto autorizado cambió. Genera una nueva prueba.", InvalidProof: "El verificador rechazó la prueba criptográfica.",

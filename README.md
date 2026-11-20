@@ -68,7 +68,7 @@ flowchart LR
     U -->|Consulta sin wallet| R
 ```
 
-Un solo origen sirve UI, API y proxy RPC de lectura. La configuración proviene del despliegue y del contrato, no de direcciones copiadas entre componentes. El prover se ejecuta en un proceso Node dedicado: el circuito tiene 16 324 restricciones y el testigo contiene identidades que deben permanecer privadas frente al registrante. El proceso separado evita bloquear la API y el conflicto de trabajadores anidados de las dependencias.
+Un solo origen sirve UI, API y proxy RPC de lectura. La configuración proviene del despliegue y del contrato, no de direcciones copiadas entre componentes. El prover se ejecuta en un proceso Node dedicado: el circuito tiene 15 385 restricciones y el testigo contiene identidades que deben permanecer privadas frente al registrante. El proceso separado evita bloquear la API y el conflicto de trabajadores anidados de las dependencias.
 
 ## Tecnologías utilizadas
 
@@ -154,11 +154,11 @@ Se utilizan `prv2pub`, `signPoseidon` y `verifyPoseidon` de circomlibjs. Claves 
 
 ```text
 authorizationHash = Poseidon(contentHash, protocolVersion, sourceId, nonce)
-operationContext = Poseidon(registrant, chainId, registryAddress, protocolDomain)
+operationContext = Poseidon(protocolDomain)
 signedAuthorizationHash = Poseidon(authorizationHash, operationContext)
 ```
 
-La fuente firma `signedAuthorizationHash`. Versión 1; dominio ASCII big-endian `zkp-content-authenticity:v1`, entero `50360535517347656596214192851187233225966461402695475318446782001`. El circuito exige direcciones de 160 bits, chainId positivo de 64 bits y sourceId positivo dentro del campo.
+La fuente firma `signedAuthorizationHash`. Versión 1; dominio ASCII big-endian `zkp-content-authenticity:v1`, entero `50360535517347656596214192851187233225966461402695475318446782001`. El circuito exige sourceId positivo dentro del campo y nonce no nulo de hasta 248 bits. La autorización no incluye registrant, chainId ni registryAddress.
 
 La solicitud web requiere un desafío EIP-191 vinculado a origen, cuenta, acción, compromiso del cuerpo, cadena, registro, identificador y vencimiento. Se consume una sola vez, se verifica su firma y se revalida el permiso. La política admite solicitudes de hashes de cuentas expresamente autorizadas por el administrador; no realiza revisión semántica del archivo.
 
@@ -192,7 +192,7 @@ Existe una sola raíz activa. Sustituirla invalida la anterior; puede deshabilit
 | Permiso firmado por wallet | Navegador y servicio |
 | sourceId, nonce, clave pública, firma EdDSA y ruta | Servicio/prover de confianza, dentro del testigo |
 | Semilla privada de fuente | Servidor, fuera del testigo |
-| Prueba y ocho señales públicas | Navegador y verificador EVM |
+| Prueba y cinco señales públicas | Navegador y verificador EVM |
 | Conjunto y permisos de emisión | Servidor y administración autenticada |
 
 El conjunto solo se entrega al administrador por necesidad operativa. El prover devuelve prueba pública, señales, métricas y coordenadas Solidity. No se registran testigos o multimedia en logs del navegador. Los trabajos requieren tokens impredecibles en memoria y vencen a los diez minutos.
@@ -200,18 +200,21 @@ El conjunto solo se entrega al administrador por necesidad operativa. El prover 
 ## Nullifier y protección anti-replay
 
 ```text
-nullifier = Poseidon(sourceId, nonce, protocolVersion, chainId, registryAddress)
+nullifier = Poseidon(sourceId, nonce, protocolVersion)
 ```
 
-Nonce aleatorio no nulo de 248 bits, acotado por el circuito. La prueba exige igualdad con el nullifier calculado. El contrato lo consume solo tras validar todo y también impide duplicar contentHash. Copiar una prueba no permite cambiar registrante, cadena o registro.
+Nonce aleatorio no nulo de 248 bits, acotado por el circuito. La prueba exige igualdad con el nullifier calculado. El contrato lo consume solo tras validar todo y también impide duplicar contentHash. Cualquier cuenta puede presentar la prueba. Puede usarse en otros despliegues compatibles; el control de reutilización es independiente en cada contrato.
+
+La cuenta emisora sigue siendo visible en la transacción EVM. Marcar un dato de Solidity como `private` no lo oculta en la blockchain. `chainId` y `registryAddress` se mantienen únicamente para conectar la wallet y localizar el contrato, fuera de la autorización y del circuito.
+
+El cambio requiere regenerar los artefactos con `npm run zk:setup -- --force`, compilar y preparar un nuevo despliegue. Las pruebas y los contratos anteriores de ocho señales no son compatibles.
 
 ## Circuitos Circom
 
-`content-authenticity.circom` reconstruye autorización, contexto y mensaje, impone `EdDSAPoseidonVerifier.enabled = 1`, y valida Merkle y nullifier. Tiene 16 324 restricciones, ocho entradas públicas, 23 elementos privados y ninguna salida.
+`content-authenticity.circom` reconstruye autorización, contexto y mensaje, impone `EdDSAPoseidonVerifier.enabled = 1`, y valida Merkle y nullifier. Tiene 15 385 restricciones, cinco entradas públicas, 23 elementos privados y ninguna salida.
 
 ```text
-[contentHash, protocolVersion, authorizedSourcesRoot, nullifier,
- registrant, chainId, registryAddress, protocolDomain]
+[contentHash, protocolVersion, authorizedSourcesRoot, nullifier, protocolDomain]
 ```
 
 Entradas privadas: sourceId, nonce, publicKeyX/Y, R8x/y, S y dos rutas de ocho elementos. Los hashes de autorización se calculan internamente. La prueba autoriza una huella; el hashing de los bytes ocurre fuera del circuito y se repite durante la consulta.
@@ -222,7 +225,7 @@ El frontend llama a `generateRegistrationProof(config, contentHash, onStage, sig
 
 ## Groth16
 
-Circom 2, circomlib y snarkjs sobre BN254. La verification key tiene exactamente ocho señales públicas. El exportador conserva el orden de coordenadas Solidity; no se intercambia manualmente `pi_b`.
+Circom 2, circomlib y snarkjs sobre BN254. La verification key tiene exactamente cinco señales públicas. El exportador conserva el orden de coordenadas Solidity; no se intercambia manualmente `pi_b`.
 
 ## Solidity Verifier
 
@@ -230,7 +233,7 @@ Se exporta `Groth16Verifier.sol` desde la zkey final, preservando matemática y 
 
 ## Registry Contract
 
-`ContentRegistry` comprueba campo canónico, versión, dominio, raíz habilitada, `registrant == msg.sender`, `chainId == block.chainid`, dirección del registro, duplicados, nullifier y Groth16. Después consume la autorización y conserva huella, versión, cuenta, fecha y existencia. Los rechazos no modifican estado. Sus eventos son públicos; `getRecord` no requiere ZKP. No hay admisión administrativa que omita la prueba.
+`ContentRegistry` comprueba campo canónico, versión, dominio, raíz habilitada, duplicados, nullifier y Groth16. Después consume la autorización y conserva huella, versión, fecha y existencia. No guarda ni emite la dirección de la cuenta que presenta la prueba. Los rechazos no modifican estado. Sus eventos son públicos; `getRecord` no requiere ZKP. No hay admisión administrativa que omita la prueba.
 
 ## Referencia de funciones en Solidity y Circom
 
@@ -248,8 +251,8 @@ Las funciones y el modificador del registro se definen en [ContentRegistry.sol](
 | `disableAuthorizedSourcesRoot` | Suspende la admisión de nuevos registros. | Sin parámetros. Requiere el propietario actual. | Cambia `rootEnabled` a `false` y emite `AuthorizedSourcesRootDisabled`. |
 | `transferOwnership` | Propone una transferencia administrativa. | `newOwner`, dirección distinta de cero y del propietario actual. Requiere el propietario actual. | Guarda el propietario pendiente y emite `OwnershipTransferStarted`. |
 | `acceptOwnership` | Completa la transferencia administrativa. | Sin parámetros. Requiere que `msg.sender` sea el propietario pendiente. | Actualiza el propietario, limpia la propuesta y emite `OwnershipTransferred`. |
-| `register` | Valida la prueba, el contexto, la raíz y la disponibilidad de la huella y el nullifier. | Puntos de prueba `pA`, `pB`, `pC` y las ocho `publicSignals` en el orden del circuito. Usa el remitente, la cadena y el contrato actuales. | Guarda el registro, consume el nullifier y emite `ContentRegistered`. Revierte si una comprobación falla. |
-| `getRecord` | Consulta la evidencia pública de una huella. | `contentHash`, huella de contenido como `uint256`. | `ContentRecord` con huella, versión, registrante, fecha y `exists`. Si la huella está ausente, devuelve los valores iniciales del struct. |
+| `register` | Valida la prueba, el contexto, la raíz y la disponibilidad de la huella y el nullifier. | Puntos de prueba `pA`, `pB`, `pC` y las cinco `publicSignals` en el orden del circuito. | Guarda el registro, consume el nullifier y emite `ContentRegistered`. Revierte si una comprobación falla. |
+| `getRecord` | Consulta la evidencia pública de una huella. | `contentHash`, huella de contenido como `uint256`. | `ContentRecord` con huella, versión, fecha y `exists`. Si la huella está ausente, devuelve los valores iniciales del struct. |
 | `verifier`, `owner`, `pendingOwner` | Consultan las direcciones públicas del registro. | Sin parámetros. | Dirección del verificador, del propietario actual o del propietario pendiente, respectivamente. |
 | `authorizedSourcesRoot`, `rootEnabled` | Consultan el estado de la raíz. | Sin parámetros. | Raíz como `uint256` o indicador booleano de habilitación, respectivamente. |
 | `usedNullifiers` | Consulta si una autorización ya fue consumida. | Nullifier como `uint256`. | `true` si fue consumido y `false` en otro caso. |
@@ -261,7 +264,7 @@ Las funciones y el modificador del registro se definen en [ContentRegistry.sol](
 
 | Función | Descripción | Entradas | Salida o efecto |
 | --- | --- | --- | --- |
-| `verifyProof` | Comprueba una prueba contra la clave de verificación incorporada. | `pA` y `pC`, dos coordenadas cada uno. `pB`, dos pares de coordenadas en el orden exportado por snarkjs. `publicSignals`, ocho elementos de campo ordenados. | `true` si la prueba es válida para esas señales y `false` si la comprobación falla. |
+| `verifyProof` | Comprueba una prueba contra la clave de verificación incorporada. | `pA` y `pC`, dos coordenadas cada uno. `pB`, dos pares de coordenadas en el orden exportado por snarkjs. `publicSignals`, cinco elementos de campo ordenados. | `true` si la prueba es válida para esas señales y `false` si la comprobación falla. |
 | `checkField` | Comprueba el rango de una señal pública. | `v`, valor de la señal. | Continúa si `v < r`. Fuera de rango, termina `verifyProof` con `false`. |
 | `g1_mulAccC` | Multiplica un punto de G1 por un escalar y lo suma al acumulador. | `pR`, puntero al acumulador. `x` e `y`, coordenadas del punto. `s`, escalar. | Actualiza el punto en memoria. Si falla un precompilado, termina `verifyProof` con `false`. |
 | `checkPairing` | Construye la combinación lineal de la clave y comprueba la ecuación de emparejamiento. | Punteros en calldata a `pA`, `pB`, `pC` y `pubSignals`, más `pMem` para la memoria de trabajo. | `isOk`, indicador de éxito de la ecuación y de la llamada al precompilado. |
@@ -270,8 +273,8 @@ Las funciones y el modificador del registro se definen en [ContentRegistry.sol](
 
 | Plantilla | Descripción | Entradas | Salida o efecto |
 | --- | --- | --- | --- |
-| [`ContentAuthenticity`](circuits/content-authenticity.circom) | Comprueba que una fuente autorizó una huella para un contexto y que el nullifier corresponde a esa operación. | Parámetros `depth`, `version` y `domain`. Las ocho señales públicas se enumeran en [Circuitos Circom](#circuitos-circom). Recibe en privado `sourceId`, `nonce`, `publicKeyX`, `publicKeyY`, `R8x`, `R8y`, `S`, `merklePathElements` y `merklePathIndices`. | Sin señales de salida. El testigo debe satisfacer las restricciones de firma, pertenencia Merkle, contexto y nullifier. |
-| [`AuthorizationCompatibility`](test/circuits/authorization.circom) | Comprueba que las huellas y la firma calculadas en JavaScript satisfacen las mismas relaciones en Circom. | Sin parámetros de plantilla. Recibe `enabled`, `Ax`, `Ay`, `R8x`, `R8y`, `S`, `M`, `contentHash`, `protocolVersion`, `sourceId`, `nonce`, `registrant`, `chainId`, `registryAddress`, `protocolDomain`, `authorizationHash` y `operationContext`. | Sin señales de salida. Las restricciones exigen `enabled = 1`, las huellas correctas y una firma válida para `M`. |
+| [`ContentAuthenticity`](circuits/content-authenticity.circom) | Comprueba que una fuente autorizó una huella para un contexto y que el nullifier corresponde a esa operación. | Parámetros `depth`, `version` y `domain`. Las cinco señales públicas se enumeran en [Circuitos Circom](#circuitos-circom). Recibe en privado `sourceId`, `nonce`, `publicKeyX`, `publicKeyY`, `R8x`, `R8y`, `S`, `merklePathElements` y `merklePathIndices`. | Sin señales de salida. El testigo debe satisfacer las restricciones de firma, pertenencia Merkle, contexto y nullifier. |
+| [`AuthorizationCompatibility`](test/circuits/authorization.circom) | Comprueba que las huellas y la firma calculadas en JavaScript satisfacen las mismas relaciones en Circom. | Sin parámetros de plantilla. Recibe `enabled`, `Ax`, `Ay`, `R8x`, `R8y`, `S`, `M`, `contentHash`, `protocolVersion`, `sourceId`, `nonce`, `protocolDomain`, `authorizationHash` y `operationContext`. | Sin señales de salida. Las restricciones exigen `enabled = 1`, las huellas correctas y una firma válida para `M`. |
 
 ## Configuración blockchain
 
@@ -317,7 +320,7 @@ flowchart LR
     C --> F[Error operativo diferenciado]
 ```
 
-La consulta no necesita wallet, semilla, testigo ni otra prueba. Un resultado positivo muestra huella, versión, fecha, registrante, red y contrato. El registro muestra su transacción al confirmarse.
+La consulta no necesita wallet, semilla, testigo ni otra prueba. Un resultado positivo muestra huella, versión, fecha, red y contrato. El registro muestra su transacción al confirmarse.
 
 ## Administración de fuentes
 
@@ -366,8 +369,8 @@ Referencia técnica para desarrollo; **el recorrido gráfico no requiere ejecuta
 | --- | --- | --- | --- |
 | `npm ci` | Dependencias fijadas | Node e Internet inicial | Instalación completa |
 | `npm run build` | Solidity, TS y frontend | Dependencias | Artefactos y web/dist |
-| `npm test` | Módulos y contratos | Dependencias | 108 pruebas |
-| `npm run crypto:test` | Fase 1 | Dependencias | 38 aprobadas |
+| `npm test` | Módulos y contratos | Dependencias | Pruebas aprobadas |
+| `npm run crypto:test` | Fase 1 | Dependencias | Pruebas aprobadas |
 | `npm run crypto:hash -- --file archivo` | Poseidon de bytes exactos | Archivo estable | Huella decimal |
 | `npm run crypto:keygen` | Claves de fuente | Rutas nuevas | Archivos privado y público |
 | `npm run crypto:authorization -- --file archivo --operation operacion.json --out salida.json` | Construye autorización | Operación canónica | JSON de relaciones |
@@ -405,7 +408,7 @@ Los hooks previos de test, despliegue y demo preparan lo necesario. Los CLI admi
 
 ## Compilación de circuitos
 
-El compilador WASM fijado genera R1CS, WASM, símbolos y estadísticas. La instancia principal deriva de los parámetros del protocolo y comprueba ocho señales públicas y cero salidas. No requiere Circom global y usa rutas nativas de Node en Windows.
+El compilador WASM fijado genera R1CS, WASM, símbolos y estadísticas. La instancia principal deriva de los parámetros del protocolo y comprueba cinco señales públicas y cero salidas. No requiere Circom global y usa rutas nativas de Node en Windows.
 
 ## Generación de witness
 
@@ -429,7 +432,7 @@ Se compila antes del chequeo TypeScript para usar tipos de ABI actualizados. La 
 
 ## Tests de contratos
 
-Las 16 pruebas Solidity cubren administración, raíces, rangos, contexto y estado inalterado al fallar. Las 7 integraciones EVM añaden Groth16 real, aceptación, duplicados, nullifier consumido, copia por otra cuenta, otra cadena/contrato y revocación con historial.
+Las pruebas Solidity cubren administración, raíces, rangos, dominio y estado inalterado al fallar. Las integraciones EVM añaden Groth16 real, aceptación desde otra cuenta, registros sin dirección del remitente, duplicados, nullifier consumido, uso en otro contrato compatible y revocación con historial.
 
 ## Despliegue local
 
@@ -482,7 +485,7 @@ Desde la terminal, ejecuta `npm run build`, `npm test`, `npm run web:test` y `np
 
 Cada prueba muestra tiempos de testigo, generación, verificación y tamaño JSON; el recibo conserva gas y bloque. Administración expone restricciones, compilación/setup, herramientas, artifactId y confianza. El sitio permite descargar comprobantes y reportes.
 
-Referencia de Fase 2 en `metrics/baseline-local.json`: 16 324 restricciones, testigo 84,75 ms, prueba 301,38 ms, verificación 6,55 ms, JSON 722 bytes, verificador 263 846 gas y registro 410 717 gas. Es una medición identificada, no una garantía. Los informes nuevos van a `metrics/runs/`.
+Referencia histórica de Fase 2, con el circuito anterior de ocho señales, en `metrics/baseline-local.json`: 16 324 restricciones, testigo 84,75 ms, prueba 301,38 ms, verificación 6,55 ms, JSON 722 bytes, verificador 263 846 gas y registro 410 717 gas. Es una medición identificada, no una garantía. Los informes nuevos van a `metrics/runs/`.
 
 Las coordenadas ABI ocupan 256 bytes sin señales ni selector. `proofBytes` mide JSON. El gas real procede de recibos y la estimación RPC se distingue. La confirmación local no representa finalidad o latencia de Amoy.
 
@@ -522,3 +525,136 @@ Setup local de desarrollo, emisión basada en cuentas admitidas, claves locales 
 | Falta de fondos externos | Financiar la wallet en la red configurada; el ensayo local no requiere fondos externos |
 
 Referencias: [Circom](https://docs.circom.io/), [circomlibjs](https://github.com/iden3/circomlibjs/tree/v0.1.7), [circomlib](https://github.com/iden3/circomlib/tree/v2.0.5), [snarkjs](https://github.com/iden3/snarkjs), [Hardhat](https://hardhat.org/llms.txt), [viem](https://viem.sh/llms.txt), [Vite](https://vite.dev/guide/), [RPC Polygon](https://docs.polygon.technology/pos/reference/rpc-endpoints).
+
+## Guía para seguir el flujo en el código
+
+Para seguir un archivo de principio a fin, abre `web/src/Register.tsx` y localiza **`selectFile()` → `prepare()` → `register()`**. Usa `samples/imagen-prueba.svg` como ejemplo. A lo largo del recorrido, el navegador conserva el archivo, el servidor trabaja con su huella y con los datos de la fuente, y el contrato recibe la prueba y las señales públicas. [Pantalla de registro](web/src/Register.tsx#L49) · [Imagen de ejemplo](samples/imagen-prueba.svg)
+
+| Carpeta | Qué encontrarás al seguir el flujo |
+| --- | --- |
+| `web/src/` | Las pantallas de registro, consulta y administración. `services.ts` conecta esas pantallas con la API, la wallet y el registro. |
+| `server/` | Los permisos, la selección de la fuente y la cola de trabajos. `prover-worker.mjs` ejecuta la firma de la fuente y la generación de la prueba. |
+| `src/` | Las piezas criptográficas que se reutilizan en la web y los scripts. Aquí están la huella, la autorización EdDSA, el árbol Merkle y el adaptador de Groth16. |
+| `circuits/` | Las ecuaciones que determinan qué se está demostrando. |
+| `contracts/` | El verificador Groth16 y las reglas que aplica el registro antes de guardar una huella. |
+
+### Antes de registrar
+
+**Abrir Traza.cmd** inicia el lanzador que prepara las dependencias, los artefactos Groth16 y la aplicación. **Preparar sistema local**, dentro de Administración, es el paso que prepara una fuente de desarrollo, despliega el verificador y el registro, y publica la raíz autorizada. En Amoy, la wallet confirma por separado el despliegue del verificador, el del registro y la publicación de la raíz. La API comprueba los recibos antes de adoptar el despliegue. [Lanzador](scripts/start-web.mjs#L115) · [Preparación local](#abrir-y-utilizar-el-sistema-sin-comandos) · [Despliegue con MetaMask](#elegir-red-y-desplegar-con-metamask) · [Comprobación del despliegue](server/wallet-deployment.ts#L121)
+
+Al abrir la web o cambiar de red, `App.tsx` pide `GET /api/config`. La respuesta indica la cadena, las direcciones de los contratos, el estado de la raíz y la ABI, que describe cómo llamar al registro. Para emitir una prueba se necesita un despliegue activo, una raíz habilitada, una fuente con clave disponible y una cuenta con permiso de emisión. [Carga de la configuración](web/src/App.tsx#L74) · [Configuración pública](server/app.ts#L253)
+
+### Registrar un archivo
+
+#### 1. Calcular la huella en el navegador
+
+Al elegir la imagen, `selectFile()` valida el tipo y el tamaño y llama a `hashFile()`. Un **Web Worker** ejecuta el cálculo en segundo plano dentro del navegador para que la interfaz siga respondiendo. `hash.worker.ts` lee el archivo en fragmentos de hasta **64 KiB**, informa el avance en bytes y devuelve `contentHash` como texto decimal para conservar su valor exacto. [Selección](web/src/Register.tsx#L49) · [Creación del worker](web/src/services.ts#L178) · [Lectura del archivo](web/src/hash.worker.ts#L9) · [Resultado del worker](web/src/hash.worker.ts#L20)
+
+Dentro de `hashContentStream()`, los bytes se agrupan en bloques de **31 bytes**. Cada bloque se interpreta como un entero que cabe en el campo de Poseidon. Los 64 KiB son el tamaño de lectura, mientras que los 31 bytes son el tamaño que usa el algoritmo para calcular la huella. El estado empieza en la longitud del archivo y se actualiza con `Poseidon(estado, bloque)` por cada bloque. [Algoritmo de la huella](src/content-hash.mjs#L14) · [Conversión de bytes a entero](src/encoding.mjs#L51)
+
+Por ejemplo, con 45 bytes se procesan 31 bytes y luego 14 bytes completados con 17 ceros. La longitud inicial permite distinguir bytes que ya terminaban en cero de los ceros añadidos para completar el bloque. Un múltiplo de 31 termina con su último bloque completo y el archivo vacío produce `Poseidon(0, 0)`. Cambiar el nombre conserva la huella si los bytes son iguales. Recomprimir una imagen puede cambiar sus bytes aunque se vea igual. [Acumulación y relleno](src/content-hash.mjs#L21) · [Prueba de un byte modificado](test/hashing-authorization.test.mjs#L65)
+
+Node usa el mismo algoritmo. Puedes calcular la huella de la imagen desde la terminal y compararla con la que muestra la web. [Lectura de archivos en Node](src/hashing.mjs#L12)
+
+```powershell
+npm run crypto:hash -- --file samples/imagen-prueba.svg
+```
+
+#### 2. Pedir la prueba con la wallet
+
+Al pulsar **Preparar prueba**, `prepare()` ejecuta esta llamada. El nombre `generateRegistrationProof()` describe la operación que solicita la pantalla. Los cálculos criptográficos se hacen en el servidor. [Llamada desde la pantalla](web/src/Register.tsx#L64) · [Cliente de la API de pruebas](web/src/services.ts#L220)
+
+```ts
+setProof(await generateRegistrationProof(config, hash, setStage, controller.signal));
+```
+
+- `config` identifica la red y el despliegue. `hash` es el `contentHash` calculado en el paso anterior.
+- `setStage` es el *callback* de etapas. Es una función que `generateRegistrationProof()` llama para que React muestre el estado que reporta el servidor, por ejemplo «Generando prueba Groth16».
+- `controller.signal` permite cancelar la espera y solicitar la cancelación del trabajo al servidor. `await` espera el resultado antes de guardarlo en el estado de la pantalla con `setProof()`.
+
+`authorizedRequest()` pide un **desafío**, un mensaje que incluye la cuenta, la acción, la red, el contrato, una huella del cuerpo de la solicitud y un vencimiento de dos minutos. La wallet lo firma con `signMessage()` y la web envía la firma, el identificador del desafío y `{ contentHash }` a `POST /api/proofs`. La API consume el desafío al recibir el intento, verifica la firma y comprueba que la cuenta sigue autorizada. Este permiso se firma fuera de la cadena. La firma de la transacción ocurre al pulsar **Confirmar registro**. [Solicitud del permiso](web/src/services.ts#L165) · [Desafío de un solo uso](server/security.ts#L58) · [Verificación del permiso](server/app.ts#L141)
+
+La API comprueba que la raíz esté habilitada y que la huella esté disponible para registro. Después crea un trabajo y devuelve `jobId` y `jobToken`. La web consulta `GET /api/proofs/<jobId>` con ese token y espera 200 ms entre consultas cuando el trabajo sigue en curso. El servidor ejecuta un trabajo a la vez por red. Su **prover worker** es un proceso hijo de Node que carga los datos de la fuente y hace los cálculos sin ocupar el proceso que atiende la API. El Web Worker del paso 1 trabaja con los bytes en el navegador. Este proceso trabaja con la autorización y el testigo en el servidor. [Creación del trabajo](server/app.ts#L355) · [Cola y proceso hijo](server/app.ts#L172) · [Acceso por token](server/app.ts#L235)
+
+#### 3. Elegir la fuente y firmar la autorización
+
+La API busca primero la fuente preferida, `runtime.sourceId`, si sigue en el conjunto y tiene una clave configurada. En su defecto toma la primera fuente del conjunto con clave configurada. **Cada registro usa la firma de una sola fuente**, aunque varias puedan firmar bajo la misma raíz. El prover carga la clave privada elegida, reconstruye el árbol local y comprueba que su raíz coincide con la que la API leyó del contrato. [Selección de fuente](server/app.ts#L367) · [Firma y ruta en el prover](server/prover-worker.mjs#L23)
+
+`signContentAuthorization()` genera el mensaje que firmará la fuente. El `nonce` es un número aleatorio distinto de cero que el prover genera para esa emisión. Es independiente del desafío que firma la wallet. [Generación del `nonce`](src/protocol.mjs#L41) · [Construcción de la autorización](src/authorization.mjs#L75)
+
+```text
+authorizationHash      = Poseidon(contentHash, protocolVersion, sourceId, nonce)
+operationContext       = Poseidon(protocolDomain)
+signedAuthorizationHash = Poseidon(authorizationHash, operationContext)
+```
+
+La primera línea vincula la huella con la fuente y esa emisión. La segunda compromete el dominio de este protocolo. La tercera une ambas partes. La fuente firma ese último valor con EdDSA sobre BabyJubJub mediante `signPoseidon()`. La firma no depende de la cuenta, la cadena ni la dirección del registro. La wallet acredita quién pide el trabajo al servicio; la clave de la fuente autoriza la huella. [Firma de la fuente](src/authorization.mjs#L96) · [Implementación EdDSA](src/eddsa.mjs#L78)
+
+#### 4. Obtener la ruta Merkle de la misma fuente
+
+Una firma válida relaciona un mensaje con una clave. Para demostrar que esa clave está autorizada, Traza usa un árbol de Merkle. Cada hoja es `Poseidon(sourceId, publicKeyX, publicKeyY)`. Las fuentes se ordenan por identificador numérico, las posiciones vacías tienen valor cero y cada par de nodos se combina con `Poseidon(izquierda, derecha)`. En Traza hay **256 posiciones** y **ocho niveles** entre la hoja y la raíz. [Cálculo de la hoja](src/merkle.mjs#L84) · [Construcción del árbol](src/merkle.mjs#L102)
+
+`getSourceProof()` devuelve los ocho nodos hermanos en `merklePathElements` y los lados en `merklePathIndices`. `0` indica que el nodo actual va a la izquierda de su hermano y `1` que va a la derecha. Imagina cuatro hojas ordenadas `10`, `20`, `30` y `40`. Para subir desde `20`, primero se combina `Poseidon(hoja10, hoja20)`. Ese resultado va a la izquierda del padre de `30` y `40`. Los primeros dos índices son `[1, 0]`. El árbol real continúa la subida hasta su raíz. [Obtención de la ruta](src/merkle.mjs#L129) · [Reconstrucción de la raíz](src/merkle.mjs#L168)
+
+`createProofInputs()` junta la autorización firmada y la ruta. Antes de pasarlas al circuito, verifica ambas y comprueba que el identificador y la clave de la ruta sean los mismos que se usaron para la firma. La ruta Merkle permite reconstruir la raíz. En el siguiente paso se usa como dato privado para generar la prueba Groth16. [Preparación de las entradas del circuito](src/zkp.mjs#L373)
+
+#### 5. Generar la ZKP y usarla en el registro
+
+**¿Para qué sirve la ZKP aquí?** ZKP significa *prueba de conocimiento cero*. Al registrar la imagen, el contrato necesita comprobar que una fuente autorizada firmó su huella para esa operación. El servidor conoce la firma, la clave pública de la fuente y su ruta Merkle. Con esos datos construye una prueba Groth16. El verificador recibe la prueba y los datos públicos para comprobar que existe una firma válida para esa huella y esa operación, hecha por una fuente que pertenece al conjunto de la raíz declarada. Los datos de la fuente que respaldan esa afirmación quedan en el servidor. [Circuito de Traza](circuits/content-authenticity.circom#L8) · [Artículo de Groth16](https://eprint.iacr.org/2016/260)
+
+**¿Qué reglas comprueba Circom?** El circuito reconstruye el mensaje del paso 3 y exige una firma EdDSA válida. Con la misma clave y el mismo `sourceId`, reconstruye la hoja y sube por la ruta hasta la raíz declarada. Además, exige que el `nullifier` sea el hash correcto de la fuente, el `nonce` y la versión. Ese identificador público permite que el registro detecte si la autorización ya se usó. La huella entra como un número que ya calculó el navegador. [Reconstrucción del mensaje](circuits/content-authenticity.circom#L50) · [Firma en Circom](circuits/content-authenticity.circom#L78) · [Pertenencia en Circom](circuits/content-authenticity.circom#L88) · [Cálculo del `nullifier`](src/protocol.mjs#L73)
+
+Por ejemplo, `nodes[depth] === authorizedSourcesRoot` exige que la ruta termine en la raíz declarada. En Circom, `===` impone una igualdad y `<==` asigna un valor a una señal y exige esa relación. Por eso `signature.enabled <== 1` deja obligatoria la verificación de la firma. [Igualdad de la raíz](circuits/content-authenticity.circom#L107) · [Restricciones en Circom](https://docs.circom.io/circom-language/constraint-generation/)
+
+**¿Dónde ocurren los cálculos?** En el servidor, `prover-worker.mjs` llama a `generateProof()` con las entradas preparadas. [Llamada desde el prover](server/prover-worker.mjs#L35)
+
+1. **Calcular el testigo.** `buildWitness()` llama a `wtns.calculate(...)`. Ejecuta el WASM compilado de Circom con las entradas públicas y privadas, y obtiene los valores intermedios. Por ejemplo, calcula cada nodo al subir por la ruta Merkle. El **testigo** es el conjunto de entradas y valores internos que satisfacen las ecuaciones. En el flujo web queda en memoria del servidor. [Cálculo del testigo en Traza](src/zkp.mjs#L401) · [Qué es un testigo en Circom](https://docs.circom.io/getting-started/computing-the-witness/)
+2. **Generar la ZKP.** La línea `groth16.prove(paths.zkey, built.memory)` toma la clave de prueba `.zkey` y el testigo. Dentro de `snarkjs` se hacen los cálculos de Groth16 que producen `pi_a`, `pi_b` y `pi_c`, los tres puntos de la prueba. La `.zkey` se genera en el *setup* de Groth16 a partir de las ecuaciones del circuito, que están en el R1CS. Es un artefacto del circuito que el prover reutiliza en cada solicitud. [Llamada que genera la prueba](src/zkp.mjs#L461) · [Cálculos en snarkjs 0.7.6](https://github.com/iden3/snarkjs/blob/v0.7.6/src/groth16_prove.js#L62-L120) · [Preparación de artefactos](src/zkp.mjs#L248)
+3. **Comprobar el resultado.** `groth16.verify(...)` usa `verification_key.json`, las señales públicas y la prueba recién generada. Si la comprobación pasa, el servidor prepara la prueba en el formato que espera Solidity y la devuelve a la web. [Verificación en el servidor](src/zkp.mjs#L468) · [Conversión a los argumentos de Solidity](src/zkp.mjs#L429)
+
+**¿Cuál parte del resultado es la ZKP?** Si llamas `result` al objeto devuelto por `generateRegistrationProof()`, `result.proof` es la ZKP. `result.publicSignals` son los datos públicos que se verifican con ella. `result.solidity` contiene la misma prueba en el formato de la llamada al contrato, con `pA`, `pB`, `pC` y las señales públicas en este orden. [Resultado de `generateProof()`](src/zkp.mjs#L452) · [Orden de señales](src/protocol.mjs#L20)
+
+```text
+contentHash, protocolVersion, authorizedSourcesRoot, nullifier, protocolDomain
+```
+
+El identificador, la clave pública de la fuente, el `nonce`, la firma y los datos de la ruta son entradas privadas. La *clave pública de la fuente* permite verificar firmas EdDSA. Circom la recibe como señal privada en este protocolo. La semilla privada se usa en el servidor para crear la firma antes de preparar el testigo. [Entradas públicas y privadas](circuits/content-authenticity.circom#L9) · [Firma previa al testigo](server/prover-worker.mjs#L27)
+
+En la interfaz, abre **Prueba pública y métricas** para ver cuánto tardaron el testigo, la generación y la verificación. Si descargas el comprobante, el paquete completo está bajo `proof`. Dentro de ese paquete, `proof.proof` contiene la ZKP y `proof.publicSignals` contiene sus señales públicas. Cuando la transacción se confirma, el comprobante incluye también `receipt`. [Panel de la prueba](web/src/Register.tsx#L114) · [Estructura del comprobante](web/src/Register.tsx#L97)
+
+**¿Cómo se usa después?** Cuando la prueba está lista, queda habilitado **Confirmar registro** para la wallet conectada. Al pulsarlo, la wallet envía `register(pA, pB, pC, publicSignals)` con los datos de `result.solidity`. El registro comprueba que la raíz declarada esté activa y llama a `Groth16Verifier.verifyProof()`. Ese verificador se generó con la misma clave de verificación del circuito y comprueba que la prueba sea válida para las señales que recibió. **Prueba lista** significa que el servidor la generó y la verificó. **Registro confirmado** significa que la transacción que la presentó al contrato tuvo éxito. [Uso de la prueba en el registro](contracts/ContentRegistry.sol#L146) · [Generación del verificador](src/zkp.mjs#L293) · [Verificador Groth16](contracts/Groth16Verifier.sol#L81)
+
+Por ejemplo, la prueba de `imagen-prueba.svg` se comprueba con la huella que calculó el navegador para ese archivo. Si alguien conserva `pA`, `pB` y `pC` y sustituye solo `contentHash` por la huella de otra imagen, `verifyProof()` devuelve `false`. La prueba queda ligada a los valores públicos para los que se generó. En la consulta posterior se busca el registro que ya aceptó el contrato, así que la pantalla solo necesita recalcular la huella. [Prueba automatizada que cambia la huella](test/zkp.test.mjs#L152)
+
+#### 6. Confirmar la transacción y guardar la huella
+
+`registerContent()` comprueba la cuenta y la red, simula la llamada a `register()` con el estado actual de la cadena y estima el gas. Luego pide a la wallet que envíe la transacción y espera un recibo exitoso. La simulación permite detectar un rechazo antes del envío. La confirmación llega cuando la red ejecuta la transacción y devuelve su recibo. [Envío y confirmación](web/src/services.ts#L275)
+
+Dentro de `ContentRegistry.register()`, el contrato revisa el rango de las señales y la versión del protocolo. Exige una raíz habilitada y vigente. La prueba puede presentarse desde cualquier cuenta y en otros despliegues compatibles. También comprueba el dominio, si la huella ya está registrada y si el `nullifier` ya fue consumido. El primer control evita duplicar el **contenido**. El segundo evita reutilizar la **autorización**. [Registro en Solidity](contracts/ContentRegistry.sol#L123) · [Prueba con otra cuenta](test/blockchain.test.ts#L152)
+
+Una vez aceptada la prueba, el contrato marca el `nullifier` como usado, guarda la huella, la versión y la fecha del bloque, y emite `ContentRegistered`. La pantalla consulta el registro y permite descargar un comprobante con la prueba pública y el recibo. **`contentHash`** identifica los bytes del archivo. **`transactionHash`** identifica la transacción que escribió el registro. [Escritura del registro](contracts/ContentRegistry.sol#L152) · [Comprobante de la web](web/src/Register.tsx#L97)
+
+### Consultar un archivo ya registrado
+
+En **Verificar contenido**, `selectFile()` calcula la misma huella y `queryRegistry()` lee `getRecord(contentHash)` a través del proxy `/rpc`. Esta consulta es pública y puede hacerse sin wallet ni otra ZKP. La prueba se verificó al admitir el registro. `exists: true` indica que los bytes coinciden con un registro aceptado por ese contrato. `exists: false` indica que la consulta se completó y esa huella está ausente. Si el nodo falla, la pantalla muestra un error de consulta. [Pantalla de verificación](web/src/Verify.tsx#L31) · [Lectura con viem](web/src/services.ts#L264) · [Proxy RPC](server/app.ts#L337) · [Consulta en Solidity](contracts/ContentRegistry.sol#L164)
+
+El resultado habla de los bytes del archivo y de la autorización que aceptó Traza. La política de emisión del prototipo permite que cuentas admitidas soliciten una firma para una huella. Si vuelves a guardar o recomprimir la imagen, consulta la huella de esa nueva versión para saber si tiene su propio registro. [Alcance del prototipo](#qué-demuestra-el-prototipo) · [Control de permisos de emisión](server/app.ts#L116)
+
+### Crear, rotar o revocar una fuente
+
+1. **Preparar el cambio.** `change()` llama a `POST /api/admin/change`. Crear añade una fuente con una clave propia. Rotar cambia la clave y conserva el identificador. Revocar retira la fuente del conjunto. La API calcula una raíz candidata y devuelve un plan. Para crear una fuente, usa un identificador positivo libre, por ejemplo `2`. El servidor recorta los espacios alrededor del valor y valida que sea un entero decimal sin ceros iniciales. Puedes crear una fuente cuando el conjunto esté vacío. [Administración en la web](web/src/Admin.tsx#L61) · [Preparación del cambio](server/app.ts#L396)
+2. **Publicar y sincronizar.** `publish()` solicita a la wallet administradora que publique la raíz candidata. `POST /api/admin/commit` comprueba que esa raíz esté habilitada y activa en el contrato antes de guardar el conjunto actualizado en el servidor. Las pruebas pendientes ligadas a la raíz anterior serán rechazadas con la nueva raíz. Los registros históricos se pueden consultar por su huella. [Publicación desde la web](web/src/Admin.tsx#L75) · [Actualización de raíz en Solidity](contracts/ContentRegistry.sol#L90) · [Sincronización](server/app.ts#L431)
+
+Por ejemplo, si el conjunto estaba vacío y publicas las fuentes `2` y `3`, ambas forman parte de una misma raíz. Si ninguna coincide con la fuente preferida, el servidor usa la `2` cuando tiene su clave configurada. Si revocas la `2` y publicas el cambio, puede usar la `3` para nuevas autorizaciones. La lista de **Permisos de emisión** se gestiona por separado y define qué cuentas pueden solicitar una prueba. La propiedad del contrato se transfiere en dos pasos, con una propuesta del propietario y la aceptación de la cuenta propuesta. [Elección de la fuente](server/app.ts#L367) · [Política de emisión](server/app.ts#L385) · [Transferencia de propiedad](contracts/ContentRegistry.sol#L106)
+
+
+### Pruebas que permiten seguir el recorrido
+
+| Si quieres ver cómo se comprueba… | Empieza aquí |
+| --- | --- |
+| Que la huella depende de los bytes y que la firma depende del contexto | [Cambio de un byte y casos de hashing](test/hashing-authorization.test.mjs#L65) · [Autorización contra el contexto esperado](test/eddsa.test.mjs#L149) |
+| Que la ruta llega a la raíz y que revocar una fuente cambia su pertenencia | [Ruta Merkle](test/merkle.test.mjs#L99) · [Revocación](test/merkle.test.mjs#L214) |
+| Que la ZKP se genera con datos reales y se rechaza al modificar una señal | [Prueba Groth16 y huella alterada](test/zkp.test.mjs#L152) |
+| Que la API autoriza el trabajo y devuelve el resultado público | [Integración de la API con el prover](test/web-service.test.ts#L131) |
+| Que la transacción registra una huella y luego se puede consultar | [Integración con contratos reales en Hardhat](test/blockchain.test.ts#L102) |
+| Que la interfaz completa el flujo y distingue una copia modificada de un fallo RPC | [Registro de la imagen en Playwright](e2e/web.spec.ts#L15) · [Consulta desde la web](e2e/web.spec.ts#L45) |

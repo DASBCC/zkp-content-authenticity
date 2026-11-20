@@ -44,10 +44,10 @@ test("el nullifier reproduce la fórmula Poseidon y el nonce tiene 248 bits alea
   const second = generateNonce();
   assert.ok(first > 0n && first < NONCE_LIMIT);
   assert.notEqual(first, second);
-  const value = { sourceId: 1n, nonce: first, protocolVersion: 1n, chainId: 31337n, registryAddress: vector.operation.context.registryAddress };
-  assert.equal(await calculateNullifier(value), await poseidonHash([1n, first, 1n, 31337n, BigInt(value.registryAddress)]));
-  for (const name of ["sourceId", "nonce", "protocolVersion", "chainId", "registryAddress"]) {
-    const changed = name === "registryAddress" ? "0x3333333333333333333333333333333333333333" : value[name] + 1n;
+  const value = { sourceId: 1n, nonce: first, protocolVersion: 1n };
+  assert.equal(await calculateNullifier(value), await poseidonHash([1n, first, 1n]));
+  for (const name of ["sourceId", "nonce", "protocolVersion"]) {
+    const changed = value[name] + 1n;
     assert.notEqual(await calculateNullifier(value), await calculateNullifier({ ...value, [name]: changed }));
   }
   await assert.rejects(calculateNullifier({ ...value, nonce: 0n }));
@@ -55,21 +55,25 @@ test("el nullifier reproduce la fórmula Poseidon y el nonce tiene 248 bits alea
 });
 
 /**
- * Comprueba que sólo se publiquen los ocho campos previstos y que el circuito no tenga salidas adicionales.
+ * Comprueba que sólo se publiquen los cinco campos previstos y que el circuito no tenga salidas adicionales.
  * Entradas. Sin argumentos. Usa el manifiesto, la clave y las entradas del fixture.
  * Salida. Promesa sin valor. Comprueba las señales públicas y los datos privados.
  */
-test("el circuito expone ocho señales públicas y ninguna identidad privada ni salida", async () => {
+test("el circuito expone cinco señales públicas sin cuenta, cadena ni dirección de registro", async () => {
   const key = JSON.parse(await readFile(artifactPaths().verificationKey, "utf8"));
-  assert.equal(key.nPublic, 8);
-  assert.equal(key.IC.length, 9);
-  assert.equal(fixture.manifest.metrics.publicInputs, 8);
+  assert.equal(key.nPublic, 5);
+  assert.equal(key.IC.length, 6);
+  assert.equal(fixture.manifest.metrics.publicInputs, 5);
   assert.equal(fixture.manifest.metrics.outputs, 0);
   assert.deepEqual(fixture.manifest.parameters.publicSignals, [...PUBLIC_SIGNAL_NAMES]);
   for (const privateName of ["sourceId", "nonce", "publicKeyX", "publicKeyY", "R8x", "R8y", "S", "merklePathElements", "merklePathIndices"]) {
     assert.ok(!PUBLIC_SIGNAL_NAMES.includes(privateName));
   }
   assert.equal(fixture.inputs.protocolDomain, PROTOCOL_DOMAIN.toString());
+  for (const name of ["registrant", "chainId", "registryAddress"]) {
+    assert.equal(PUBLIC_SIGNAL_NAMES.includes(name), false);
+    assert.equal(Object.hasOwn(fixture.inputs, name), false);
+  }
 });
 
 /**
@@ -87,8 +91,7 @@ test("la firma autorizada y la ruta válida producen un testigo real", async () 
 // Cada alteración se introduce después del adaptador para demostrar el rechazo dentro del propio WASM.
 const mutations = [
   ["firma alterada", "S", 1n], ["huella manipulada", "contentHash", 1n],
-  ["versión diferente", "protocolVersion", 1n], ["registrante diferente", "registrant", 1n],
-  ["otra cadena", "chainId", 1n], ["otro registro", "registryAddress", 1n],
+  ["versión diferente", "protocolVersion", 1n],
   ["dominio diferente", "protocolDomain", 1n], ["nullifier arbitrario", "nullifier", 1n],
   ["raíz incorrecta", "authorizedSourcesRoot", 1n], ["nonce distinto", "nonce", 1n],
 ];
@@ -115,10 +118,7 @@ test("el circuito rechaza nonce nulo o grande, fuente cero e índices Merkle no 
   t.mock.method(console, "error", /* Mantiene limpia la salida de los casos deliberadamente inválidos. Entradas. Ningún argumento utilizado. Salida. Sin valor de retorno. Omite diagnósticos de entradas inválidas. */ () => {});
   const cases = [
     { ...fixture.inputs, nonce: "0" }, { ...fixture.inputs, nonce: NONCE_LIMIT.toString() },
-    { ...fixture.inputs, sourceId: "0" }, { ...fixture.inputs, chainId: "0" },
-    { ...fixture.inputs, chainId: (1n << 64n).toString() },
-    { ...fixture.inputs, registrant: (1n << 160n).toString() },
-    { ...fixture.inputs, registryAddress: (1n << 160n).toString() },
+    { ...fixture.inputs, sourceId: "0" },
     { ...fixture.inputs, merklePathIndices: ["2", ...fixture.inputs.merklePathIndices.slice(1)] },
     { ...fixture.inputs, merklePathElements: [(BigInt(fixture.inputs.merklePathElements[0]) + 1n).toString(), ...fixture.inputs.merklePathElements.slice(1)] },
     { ...fixture.inputs, merklePathIndices: [(1n - BigInt(fixture.inputs.merklePathIndices[0])).toString(), ...fixture.inputs.merklePathIndices.slice(1)] },
@@ -149,18 +149,20 @@ test("el circuito rechaza una clave incorrecta y una fuente no autorizada", asyn
  * Entradas. Sin argumentos. Usa las entradas del fixture y altera cada señal pública.
  * Salida. Promesa sin valor. Comprueba la prueba válida y la vinculación de sus señales.
  */
-test("Groth16 genera y verifica una prueba real vinculada a las ocho señales públicas", { timeout: 120000 }, async () => {
+test("Groth16 genera y verifica una prueba real vinculada a las cinco señales públicas", { timeout: 120000 }, async () => {
   const result = await generateProof(fixture.inputs);
   assert.equal(await verifyProof(result.proof, result.publicSignals), true);
   assert.deepEqual(result.publicSignals, publicSignalsFromInput(fixture.inputs));
-  assert.equal(result.publicSignals.length, 8);
+  assert.equal(result.publicSignals.length, 5);
   assert.ok(result.metrics.proofBytes > 0);
   assert.ok(result.metrics.proveMs > 0);
   assert.equal(Object.hasOwn(result, "inputs"), false);
   assert.equal(Object.hasOwn(result, "witness"), false);
-  const modified = [...result.publicSignals];
-  modified[0] = (BigInt(modified[0]) + 1n).toString();
-  assert.equal(await verifyProof(result.proof, modified), false);
+  for (let index = 0; index < result.publicSignals.length; index++) {
+    const modified = [...result.publicSignals];
+    modified[index] = (BigInt(modified[index]) + 1n).toString();
+    assert.equal(await verifyProof(result.proof, modified), false);
+  }
   const badProof = structuredClone(result.proof);
   badProof.pi_a[0] = (BigInt(badProof.pi_a[0]) + 1n).toString();
   assert.equal(await verifyProof(badProof, result.publicSignals), false);
@@ -188,10 +190,9 @@ test("el manifiesto detecta artefactos incompatibles o manipulados", async () =>
 /**
  * Mantiene coherentes los controles públicos del adaptador con los rangos y constantes del circuito.
  * Entradas. Sin argumentos. Usa variaciones inválidas de las entradas públicas.
- * Salida. Sin valor de retorno. Comprueba el rechazo de cadena, versión y dominio.
+ * Salida. Sin valor de retorno. Comprueba el rechazo de versión y dominio.
  */
-test("la serialización pública rechaza cadena inválida, versión y dominio no admitidos", () => {
-  for (const chainId of ["0", (1n << 64n).toString()]) assert.throws(/* Prueba un identificador de cadena fuera del rango v1. Entradas. Sin argumentos. Usa un identificador fuera del rango de la cadena. Salida. Devuelve las señales si la validación termina. El caso espera una excepción. */ () => publicSignalsFromInput({ ...fixture.inputs, chainId }));
+test("la serialización pública rechaza versión y dominio no admitidos", () => {
   assert.throws(/* Prueba una versión que no corresponde al circuito. Entradas. Sin argumentos. Usa una versión de protocolo distinta. Salida. Devuelve las señales si la validación termina. El caso espera una excepción. */ () => publicSignalsFromInput({ ...fixture.inputs, protocolVersion: "2" }));
   assert.throws(/* Prueba otro dominio de protocolo. Entradas. Sin argumentos. Usa un dominio de protocolo distinto. Salida. Devuelve las señales si la validación termina. El caso espera una excepción. */ () => publicSignalsFromInput({ ...fixture.inputs, protocolDomain: "0" }));
 });

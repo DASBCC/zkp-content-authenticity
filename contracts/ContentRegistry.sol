@@ -4,12 +4,12 @@ pragma solidity ^0.8.28;
 
 /// @notice Interfaz del verificador generado a partir del circuito y su clave de verificación.
 interface IGroth16Verifier {
-    /// @notice Comprueba una prueba Groth16 con las ocho señales públicas del protocolo.
+    /// @notice Comprueba una prueba Groth16 con las cinco señales públicas del protocolo.
     function verifyProof(
         uint256[2] calldata pA,
         uint256[2][2] calldata pB,
         uint256[2] calldata pC,
-        uint256[8] calldata publicSignals
+        uint256[5] calldata publicSignals
     ) external view returns (bool);
 }
 
@@ -25,7 +25,6 @@ contract ContentRegistry {
     struct ContentRecord {
         uint256 contentHash;
         uint256 protocolVersion;
-        address registrant;
         uint256 registeredAt;
         bool exists;
     }
@@ -53,9 +52,6 @@ contract ContentRegistry {
     error UnsupportedProtocolVersion();
     error AuthorizationRootDisabled();
     error UnauthorizedRoot();
-    error WrongRegistrant();
-    error WrongChain();
-    error WrongRegistry();
     error InvalidProtocolDomain();
     error ContentAlreadyRegistered();
     error NullifierAlreadyUsed();
@@ -63,7 +59,6 @@ contract ContentRegistry {
 
     event ContentRegistered(
         uint256 indexed contentHash,
-        address indexed registrant,
         uint256 protocolVersion,
         uint256 timestamp
     );
@@ -119,12 +114,12 @@ contract ContentRegistry {
     }
 
     /// @notice Registra una huella sólo tras comprobar su contexto, autorización y prueba Groth16.
-    /// @dev Señales: contenido, versión, raíz, nullifier, registrante, cadena, contrato y dominio.
+    /// @dev Señales: contenido, versión, raíz, nullifier y dominio. Cualquier cuenta puede presentar la prueba.
     function register(
         uint256[2] calldata pA,
         uint256[2][2] calldata pB,
         uint256[2] calldata pC,
-        uint256[8] calldata publicSignals
+        uint256[5] calldata publicSignals
     ) external {
         for (uint256 index = 0; index < publicSignals.length; index++) {
             if (publicSignals[index] >= FIELD_MODULUS) revert InvalidFieldElement(index);
@@ -132,10 +127,7 @@ contract ContentRegistry {
         if (publicSignals[1] != PROTOCOL_VERSION) revert UnsupportedProtocolVersion();
         if (!rootEnabled) revert AuthorizationRootDisabled();
         if (publicSignals[2] != authorizedSourcesRoot) revert UnauthorizedRoot();
-        if (publicSignals[4] != uint256(uint160(msg.sender))) revert WrongRegistrant();
-        if (publicSignals[5] != block.chainid) revert WrongChain();
-        if (publicSignals[6] != uint256(uint160(address(this)))) revert WrongRegistry();
-        if (publicSignals[7] != PROTOCOL_DOMAIN) revert InvalidProtocolDomain();
+        if (publicSignals[4] != PROTOCOL_DOMAIN) revert InvalidProtocolDomain();
 
         uint256 contentHash = publicSignals[0];
         uint256 nullifier = publicSignals[3];
@@ -153,11 +145,10 @@ contract ContentRegistry {
         records[contentHash] = ContentRecord({
             contentHash: contentHash,
             protocolVersion: publicSignals[1],
-            registrant: msg.sender,
             registeredAt: block.timestamp,
             exists: true
         });
-        emit ContentRegistered(contentHash, msg.sender, publicSignals[1], block.timestamp);
+        emit ContentRegistered(contentHash, publicSignals[1], block.timestamp);
     }
 
     /// @notice Devuelve los datos públicos de un contenido; exists indica si existe un registro.

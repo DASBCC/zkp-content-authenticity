@@ -15,7 +15,7 @@ import { ensureZkArtifacts, formatSolidityProof, verifyProof } from "./zkp.mjs";
 
 export type BlockchainConnection = NetworkConnection<"l1">;
 export type Pair = readonly [bigint, bigint];
-export type PublicSignals = readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
+export type PublicSignals = readonly [bigint, bigint, bigint, bigint, bigint];
 export type ProofArguments = readonly [Pair, readonly [Pair, Pair], Pair, PublicSignals];
 
 export interface DeploymentRecord {
@@ -204,24 +204,22 @@ export async function checkDeployment(connection: BlockchainConnection, record: 
 
 /**
  * Crea una operación con datos leídos de la cadena y un número de un solo uso aleatorio de 248 bits.
- * Entradas. Conexión, registro, fuente, registrante opcional y nonce opcional.
+ * Entradas. Conexión, registro, fuente y nonce opcional.
  * Salida. Promesa de una operación con versión, fuente, nonce y contexto de registro.
  */
-export async function createRegistrationOperation(connection: BlockchainConnection, registryAddress: string, sourceId: string | bigint, registrant?: string, nonce = generateNonce()) {
+export async function createRegistrationOperation(connection: BlockchainConnection, registryAddress: string, sourceId: string | bigint, nonce = generateNonce()) {
   const configuration = await readRegistryConfiguration(connection, registryAddress);
   const source = parseField(sourceId, "sourceId");
   if (source === 0n) throw new Error("sourceId debe ser positivo");
-  const address = registrant ?? (await transactionWallet(connection)).account.address;
   return {
     protocolVersion: configuration.protocolVersion, sourceId: source, nonce,
-    context: { registrant: canonicalAddress(address, "registrant"), chainId: configuration.chainId,
-      registryAddress: configuration.registryAddress.toLowerCase(), protocolDomain: configuration.protocolDomain },
+    context: { protocolDomain: configuration.protocolDomain },
   };
 }
 
 /**
  * Convierte una prueba JSON a las cuatro tuplas tipadas de la interfaz Solidity.
- * Entradas. Prueba Groth16 y ocho señales públicas.
+ * Entradas. Prueba Groth16 y cinco señales públicas.
  * Salida. Promesa de la tupla [pA, pB, pC, publicSignals] con valores BigInt.
  */
 export async function proofArguments(proof: unknown, publicSignals: unknown): Promise<ProofArguments> {

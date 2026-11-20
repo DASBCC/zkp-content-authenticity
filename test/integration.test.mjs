@@ -131,7 +131,7 @@ test("Circom acepta el testigo real y rechaza alteraciones de firma, mensaje y c
     assert.match(checked.stdout, /WITNESS IS CORRECT/);
     assert.ok((await readFile(witness)).byteLength > 0);
     t.mock.method(console, "error", /* Silencia los mensajes esperados al probar restricciones inválidas. Entradas. Ningún argumento utilizado. Salida. Sin valor de retorno. Omite los mensajes esperados. */ () => {});
-    for (const key of ["S", "M", "registrant", "chainId", "registryAddress", "protocolDomain", "authorizationHash", "operationContext"]) {
+    for (const key of ["S", "M", "protocolDomain", "authorizationHash", "operationContext"]) {
       await assert.rejects(wtns.calculate({ ...inputs, [key]: (BigInt(inputs[key]) + 1n).toString() }, wasm, { type: "mem" }));
     }
     await assert.rejects(wtns.calculate({ ...inputs, enabled: "0" }, wasm, { type: "mem" }));

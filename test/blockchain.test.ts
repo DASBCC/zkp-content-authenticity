@@ -1,4 +1,4 @@
-/** Comprueba el flujo completo con Groth16 real, el registro EVM y los ataques de reutilización, copia y cambio de contexto. */
+/** Comprueba el flujo completo con Groth16 real, el registro EVM y los controles de autorización y reutilización. */
 
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -20,7 +20,7 @@ import { testSeed } from "./fixtures.mjs";
 const connection = await connectBlockchain("hardhatMainnet");
 const { viem, networkHelpers } = connection;
 const publicClient = await viem.getPublicClient();
-const [owner, other] = await viem.getWalletClients();
+const [, other] = await viem.getWalletClients();
 
 /**
  * Cierra únicamente la conexión creada para este archivo de pruebas.
@@ -76,12 +76,10 @@ async function deployFixture() {
 
   const proof = await prove(contentHash, operation.context, operation.nonce);
   const reused = await prove(contentHash + 1n, operation.context, operation.nonce);
-  const wrongChain = await prove(contentHash + 2n, { ...operation.context, chainId: operation.context.chainId + 1n });
-  const wrongRegistry = await prove(contentHash + 3n, { ...operation.context, registryAddress: otherRegistry.address });
   const attackerTree = await buildAuthorizedSourcesTree([{ sourceId: 3n, publicKey: await derivePublicKey(attackerSeed) }]);
   const unauthorized = await prove(contentHash + 4n, operation.context, generateNonce(), 3n, attackerSeed, attackerTree);
   const args = await proofArguments(proof.proof, proof.publicSignals);
-  return { deployment, registry, verifier, contentHash, hashingMs, tree, sources, prove, proof, reused, wrongChain, wrongRegistry, unauthorized, args, secondSeed };
+  return { deployment, registry, verifier, otherRegistry, contentHash, hashingMs, tree, sources, prove, proof, reused, unauthorized, args, secondSeed };
 }
 
 /**
@@ -110,12 +108,12 @@ test("E2E: archivo, firma, Merkle, Groth16, verificador real, registro y consult
   const events = await registry.getEvents.ContentRegistered({}, { fromBlock: receipt.blockNumber, toBlock: receipt.blockNumber });
   assert.equal(events.length, 1);
   assert.equal(events[0].args.contentHash, contentHash);
-  assert.equal(events[0].args.registrant?.toLowerCase(), owner.account.address.toLowerCase());
+  assert.equal(Object.hasOwn(events[0].args, "registrant"), false);
   const query = await queryFile(connection, registry.address, "samples/prueba.txt");
   assert.equal(query.record.exists, true);
   assert.equal(query.record.contentHash, contentHash);
   assert.equal(query.record.protocolVersion, 1n);
-  assert.equal(query.record.registrant.toLowerCase(), owner.account.address.toLowerCase());
+  assert.equal(Object.hasOwn(query.record, "registrant"), false);
   assert.equal(query.record.registeredAt, (await publicClient.getBlock({ blockNumber: receipt.blockNumber })).timestamp);
   assert.equal(await registry.read.usedNullifiers([args[3][3]]), true);
   assert.equal((await queryContent(connection, registry.address, contentHash + 999n)).exists, false);
@@ -145,33 +143,22 @@ test("rechaza contenido duplicado y un nullifier ya consumido para otro contenid
 });
 
 /**
- * Comprueba que copiar una prueba o sustituir su registrante no permite atribuirla a otra billetera.
+ * Comprueba que la prueba no dependa de la cuenta que la presenta ni del despliegue.
  * Entradas. Sin argumentos. Usa una prueba válida y otra wallet del nodo.
- * Salida. Promesa sin valor. Falla si otra cuenta puede registrar la prueba.
+ * Salida. Promesa sin valor. Comprueba el registro y el consumo independiente del nullifier en cada contrato.
  */
-test("rechaza copia y front-running de una prueba por otro registrante", async () => {
-  const { registry, args } = await networkHelpers.loadFixture(deployFixture);
-  await viem.assertions.revertWithCustomError(registry.write.register(args, { account: other.account }), registry, "WrongRegistrant");
-  const altered = changeSignal(args, 4, BigInt(other.account.address));
-  await viem.assertions.revertWithCustomError(registry.write.register(altered, { account: other.account }), registry, "InvalidProof");
-  await assertUnchanged(registry, args);
-});
-
-/**
- * Comprueba que una prueba matemáticamente válida para otra cadena o contrato no sirve en este registro.
- * Entradas. Sin argumentos. Usa pruebas de otro contrato o cadena del fixture.
- * Salida. Promesa sin valor. Falla si la prueba se acepta al cambiar su contexto.
- */
-test("rechaza pruebas reales de otra cadena o contrato, incluso si alteran sus señales públicas", async () => {
-  const { registry, wrongChain, wrongRegistry } = await networkHelpers.loadFixture(deployFixture);
-  const chainArgs = await proofArguments(wrongChain.proof, wrongChain.publicSignals);
-  await viem.assertions.revertWithCustomError(registry.write.register(chainArgs), registry, "WrongChain");
-  await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(chainArgs, 5, 31337n)), registry, "InvalidProof");
-  await assertUnchanged(registry, chainArgs);
-  const contractArgs = await proofArguments(wrongRegistry.proof, wrongRegistry.publicSignals);
-  await viem.assertions.revertWithCustomError(registry.write.register(contractArgs), registry, "WrongRegistry");
-  await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(contractArgs, 6, BigInt(registry.address))), registry, "InvalidProof");
-  await assertUnchanged(registry, contractArgs);
+test("acepta la misma prueba desde otra cuenta y en otro registro compatible", async () => {
+  const { registry, otherRegistry, args, contentHash } = await networkHelpers.loadFixture(deployFixture);
+  await registry.write.register(args, { account: other.account });
+  const record = await registry.read.getRecord([contentHash]);
+  assert.equal(record.exists, true);
+  assert.equal(Object.hasOwn(record, "registrant"), false);
+  assert.equal(await registry.read.usedNullifiers([args[3][3]]), true);
+  assert.equal(await otherRegistry.read.usedNullifiers([args[3][3]]), false);
+  await otherRegistry.write.register(args);
+  assert.equal((await otherRegistry.read.getRecord([contentHash])).exists, true);
+  assert.equal(await otherRegistry.read.usedNullifiers([args[3][3]]), true);
+  await viem.assertions.revertWithCustomError(registry.write.register(args), registry, "ContentAlreadyRegistered");
 });
 
 /**
@@ -198,7 +185,7 @@ test("rechaza una prueba válida de una fuente no autorizada y una raíz deshabi
 test("rechaza señales públicas y coordenadas alteradas sin consumir estado", async () => {
   const { registry, args } = await networkHelpers.loadFixture(deployFixture);
   await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(args, 1, 2n)), registry, "UnsupportedProtocolVersion");
-  await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(args, 7, 0n)), registry, "InvalidProtocolDomain");
+  await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(args, 4, 0n)), registry, "InvalidProtocolDomain");
   await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(args, 0, args[3][0] + 1n)), registry, "InvalidProof");
   await viem.assertions.revertWithCustomError(registry.write.register(changeSignal(args, 3, args[3][3] + 1n)), registry, "InvalidProof");
   const invalid: ProofArguments = [[0n, 0n], [[0n, 0n], [0n, 0n]], [0n, 0n], args[3]];

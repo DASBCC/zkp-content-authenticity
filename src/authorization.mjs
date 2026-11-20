@@ -1,6 +1,6 @@
 /** Construye autorizaciones ligadas a un contexto, gestiona paquetes firmados y exporta entradas para el circuito. */
 
-import { canonicalAddress, exactKeys, parseField, stringifyCrypto } from "./encoding.mjs";
+import { exactKeys, parseField, stringifyCrypto } from "./encoding.mjs";
 import { poseidonHash } from "./poseidon.mjs";
 import { derivePublicKey, exportVerifierInputs, normalizeSignature, signAuthorizationHash, validatePublicKey, verifyAuthorizationSignature } from "./eddsa.mjs";
 
@@ -9,7 +9,7 @@ export const PROTOCOL_DOMAIN = BigInt("0x7a6b702d636f6e74656e742d61757468656e746
 // Campos obligatorios de la autorización base y orden exacto de las entradas de Poseidon.
 const BASE_KEYS = ["contentHash", "protocolVersion", "sourceId", "nonce"];
 // Propiedades que debe suministrar el llamador para vincular la firma con una operación concreta.
-const CONTEXT_KEYS = ["registrant", "chainId", "registryAddress", "protocolDomain"];
+const CONTEXT_KEYS = ["protocolDomain"];
 
 /**
  * Valida los cuatro datos base y los convierte a BigInt en el orden del protocolo.
@@ -22,18 +22,13 @@ export function normalizeAuthorizationBase(base) {
 }
 
 /**
- * Valida las direcciones y los valores de campo del contexto recibido para la operación.
- * Entradas. Contexto con registrant, chainId, registryAddress y protocolDomain.
- * Salida. Contexto con direcciones en minúsculas y cadena y dominio como BigInt.
+ * Valida el dominio del protocolo sin incluir datos de la cuenta o del despliegue.
+ * Entradas. Contexto con protocolDomain.
+ * Salida. Contexto con el dominio como BigInt.
  */
 export function normalizeOperationContext(context) {
   exactKeys(context, CONTEXT_KEYS, "context");
-  const chainId = parseField(context.chainId, "chainId");
-  if (chainId === 0n) throw new RangeError("chainId debe ser positivo");
   return {
-    registrant: canonicalAddress(context.registrant, "registrant"),
-    chainId,
-    registryAddress: canonicalAddress(context.registryAddress, "registryAddress"),
     protocolDomain: parseField(context.protocolDomain, "protocolDomain"),
   };
 }
@@ -49,13 +44,13 @@ export async function calculateAuthorizationHash(base) {
 }
 
 /**
- * Calcula el compromiso Poseidon del registrante, la red, el registro y el dominio.
- * Entradas. Contexto con las dos direcciones EVM, la cadena y el dominio.
+ * Calcula el compromiso Poseidon del dominio del protocolo.
+ * Entradas. Contexto con el dominio del protocolo.
  * Salida. Promesa del hash del contexto como BigInt.
  */
 export async function calculateOperationContext(context) {
   const value = normalizeOperationContext(context);
-  return poseidonHash([BigInt(value.registrant), value.chainId, BigInt(value.registryAddress), value.protocolDomain]);
+  return poseidonHash([value.protocolDomain]);
 }
 
 /**
@@ -176,8 +171,7 @@ export async function exportProverInputs(value) {
   return {
     ...verifier, contentHash: auth.contentHash.toString(), protocolVersion: auth.protocolVersion.toString(),
     sourceId: auth.sourceId.toString(), nonce: auth.nonce.toString(),
-    registrant: BigInt(auth.context.registrant).toString(), chainId: auth.context.chainId.toString(),
-    registryAddress: BigInt(auth.context.registryAddress).toString(), protocolDomain: auth.context.protocolDomain.toString(),
+    protocolDomain: auth.context.protocolDomain.toString(),
     authorizationHash: auth.authorizationHash.toString(), operationContext: auth.operationContext.toString(),
   };
 }

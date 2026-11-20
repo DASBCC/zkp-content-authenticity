@@ -151,7 +151,7 @@ test("el paquete se verifica contra la fuente y operación de confianza", async 
   const restored = await deserializeAuthorizationPackage(await serializeAuthorizationPackage(signed));
   assert.equal(await verifyContentAuthorization(restored, expected), true);
   assert.equal(await verifyContentAuthorization(restored, { ...expected, contentHash: 2n }), false);
-  for (const [key, changed] of Object.entries({ registrant: "0x" + "33".repeat(20), chainId: "80002", registryAddress: "0x" + "44".repeat(20), protocolDomain: "2" })) {
+  for (const [key, changed] of Object.entries({ protocolDomain: "2" })) {
     const operation = { ...vector.operation, context: { ...vector.operation.context, [key]: changed } };
     assert.equal(await verifyContentAuthorization(restored, { ...expected, operation }), false);
   }
@@ -188,7 +188,7 @@ test("el generador de pruebas recibe firma y datos auxiliares, sin semilla priva
   assert.equal(inputs.M, vector.signedAuthorizationHash);
   assert.equal(inputs.authorizationHash, vector.authorizationHash);
   assert.equal(inputs.operationContext, vector.operationContext);
-  assert.equal(inputs.registrant, BigInt(vector.operation.context.registrant).toString());
+  for (const name of ["registrant", "chainId", "registryAddress"]) assert.equal(Object.hasOwn(inputs, name), false);
   assert.ok(Object.values(inputs).every(/* Exige que cada entrada sea una cadena decimal canónica. Entradas. Valor de una entrada para el circuito. Salida. true si es una cadena decimal canónica. */ (value) => typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)));
   assert.doesNotMatch(JSON.stringify(inputs), /private|seed/i);
 });

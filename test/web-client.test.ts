@@ -137,7 +137,7 @@ test("la validación rechaza red equivocada, cuenta cambiada y wallet desconecta
   provider("0x13882");
   await assert.rejects(currentWallet(config), /otra red/);
   provider();
-  await assert.rejects(currentWallet(config, "0x2222222222222222222222222222222222222222"), /registrante/);
+  await assert.rejects(currentWallet(config, "0x2222222222222222222222222222222222222222"), /cuenta de la wallet cambió/);
   provider("0x7a69", []);
   await assert.rejects(currentWallet(config), /Conecta tu wallet/);
 });

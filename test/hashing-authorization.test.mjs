@@ -160,8 +160,7 @@ for (const key of Object.keys(base)) {
 }
 
 for (const [key, changed] of Object.entries({
-  registrant: "0x3333333333333333333333333333333333333333", chainId: "80002",
-  registryAddress: "0x4444444444444444444444444444444444444444", protocolDomain: "2",
+  protocolDomain: "2",
 })) {
   /**
    * Modifica cada dato del contexto y comprueba que cambia el mensaje firmado.
@@ -188,19 +187,21 @@ test("rechaza valores de campo no canónicos, números JS y datos fuera del camp
   }
   assert.equal(parseField("0"), 0n);
   assert.equal(parseField(FIELD_MODULUS - 1n), FIELD_MODULUS - 1n);
-  await assert.rejects(calculateAuthorizationHash({ ...base, registrant: vector.operation.context.registrant }), /estructura/);
+  await assert.rejects(calculateAuthorizationHash({ ...base, registrant: "0x" + "11".repeat(20) }), /estructura/);
 });
 
 /**
- * Comprueba el formato de las direcciones y que el identificador de red sea positivo.
+ * Comprueba el formato de direcciones para la conexión y rechaza campos retirados del contexto.
  * Entradas. Sin argumentos. Usa direcciones mal formadas y un identificador de cadena nulo.
  * Salida. Promesa sin valor. Comprueba el rechazo de contextos inválidos.
  */
-test("el contexto exige direcciones de 20 bytes y chainId positivo", async () => {
+test("el contexto solo admite el dominio y rechaza datos de cuenta o despliegue", async () => {
   for (const value of ["0x1", "1", 1n, "0x" + "f".repeat(41)]) {
     assert.throws(/* Intenta normalizar una dirección de longitud o formato incorrectos. Entradas. Sin argumentos. Usa la dirección inválida de la iteración. Salida. Devuelve el resultado de la normalización si termina. El caso espera una excepción. */ () => canonicalAddress(value, "address"));
   }
   assert.equal(canonicalAddress("0x" + "aB".repeat(20), "address"), "0x" + "ab".repeat(20));
-  await assert.rejects(createAuthorization({ ...base, context: { ...vector.operation.context, chainId: "0" } }));
-  await assert.rejects(createAuthorization({ ...base, context: { ...vector.operation.context, chainId: undefined } }));
+  for (const name of ["registrant", "chainId", "registryAddress"]) {
+    await assert.rejects(createAuthorization({ ...base, context: { ...vector.operation.context, [name]: "1" } }), /estructura/);
+  }
+  await assert.rejects(createAuthorization({ ...base, context: {} }), /estructura/);
 });

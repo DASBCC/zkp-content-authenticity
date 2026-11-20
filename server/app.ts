@@ -369,7 +369,7 @@ export async function createApplication(connection: BlockchainConnection, runtim
         jobs.set(id, { token, address, contentHash, expires: Date.now() + JOB_TTL, stage: "queued", history: [],
           snapshot: { sourceId: source.sourceId, sourceKeyFile: runtime.sourceKeys?.[source.sourceId] ?? runtime.sourceKeyFile, sourcesFile: runtime.sourcesFile,
             expectedRoot: current.root.toString(), operation: { contentHash, protocolVersion: current.protocolVersion.toString(),
-              context: { registrant: address, chainId: current.chainId.toString(), registryAddress: current.registryAddress, protocolDomain: current.protocolDomain.toString() } } } });
+              context: { protocolDomain: current.protocolDomain.toString() } } } });
         pump();
         json(response, 202, { jobId: id, jobToken: token });
       } else if (["GET", "DELETE"].includes(request.method ?? "") && url.pathname.startsWith("/api/proofs/")) {

@@ -61,7 +61,8 @@ export function Deployment({ config, account, refresh }: { config: Configuration
       const saved = window.sessionStorage.getItem(storageKey(config.network, account));
       draft = saved ? JSON.parse(saved) as Plan : undefined;
       if (!draft) { setStage("Confirma el permiso para preparar los contratos y la fuente de desarrollo."); draft = await authorizedRequest<Plan>(config, "wallet-deploy", "/api/deployment/prepare", { developmentSource: true }); save(draft); }
-      if (draft.chainId !== config.chainId || draft.owner.toLowerCase() !== account.toLowerCase()) throw new ApplicationError("WrongRegistrant");
+      if (draft.chainId !== config.chainId) throw new ApplicationError("WrongChain");
+      if (draft.owner.toLowerCase() !== account.toLowerCase()) throw new ApplicationError("WalletChanged");
       const client = publicClient(config);
       operation = "Verifier";
       if (!draft.verifierTransaction) {

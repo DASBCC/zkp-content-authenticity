@@ -145,7 +145,7 @@ test("el servicio autoriza, genera y verifica Groth16 sin entregar su testigo al
   assert.equal(result!.value.stage, "ready", stringifyCrypto(result!.value.error));
   assert.deepEqual(result!.value.history, ["authorizing", "authorized", "witness", "proving", "verifying", "ready"]);
   publicProof = result!.value.result;
-  assert.equal(publicProof.publicSignals.length, 8);
+  assert.equal(publicProof.publicSignals.length, 5);
   assert.equal(publicProof.publicSignals[0], "31");
   for (const name of ["inputs", "witness", "authorization", "membership", "sourceId", "nonce", "seed"]) assert.equal(Object.hasOwn(publicProof, name), false);
   await registerProof(connection, deployment, publicProof);

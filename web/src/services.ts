@@ -136,7 +136,7 @@ export async function currentWallet(config: Configuration, expected?: Address) {
   const provider = walletProvider();
   const accounts = await provider.request({ method: "eth_accounts" }) as Address[];
   if (!accounts[0]) throw new ApplicationError("WalletDisconnected");
-  if (expected && accounts[0].toLowerCase() !== expected.toLowerCase()) throw new ApplicationError("WrongRegistrant");
+  if (expected && accounts[0].toLowerCase() !== expected.toLowerCase()) throw new ApplicationError("WalletChanged");
   if (BigInt(await provider.request({ method: "eth_chainId" }) as string).toString() !== config.chainId) throw new ApplicationError("WrongChain");
   return { address: accounts[0], client: createWalletClient({ account: accounts[0], chain: configuredChain(config), transport: custom(provider as EIP1193Provider) }) };
 }
@@ -273,16 +273,15 @@ export async function queryRegistry(config: Configuration, contentHash: string):
  * Salida. Promesa del recibo con hash, bloque, gas y latencia.
  */
 export async function registerContent(config: Configuration, proof: ProofResult, onStage: (stage: Stage, transactionHash?: Hash) => void): Promise<PublicReceipt> {
-  const expected = ("0x" + BigInt(proof.publicSignals[4]).toString(16).padStart(40, "0")) as Address;
-  const wallet = await currentWallet(config, expected);
-  if (proof.artifactId !== config.artifactId || proof.publicSignals[5] !== config.chainId || BigInt(proof.publicSignals[6]) !== BigInt(config.registryAddress)) throw new ApplicationError("InvalidProof");
+  const wallet = await currentWallet(config);
+  if (proof.artifactId !== config.artifactId || proof.publicSignals.length !== 5 || proof.publicSignals[1] !== config.protocolVersion || proof.publicSignals[4] !== config.protocolDomain) throw new ApplicationError("InvalidProof");
   const client = await registryClient(config);
   const registry = getContract({ address: config.registryAddress, abi: config.registryAbi, client: { public: client, wallet: wallet.client } });
   const value = proof.solidity;
   const args = [value.pA.map(BigInt), value.pB.map(/* Convierte cada pareja manteniendo el orden exportado por snarkjs. Entradas. Par de coordenadas de pB. Salida. Par equivalente de BigInt en el mismo orden. */ (pair) => pair.map(BigInt)), value.pC.map(BigInt), value.publicSignals.map(BigInt)];
   await client.simulateContract({ address: registry.address, abi: registry.abi, functionName: "register", args, account: wallet.address });
   const gas = await estimateOperationGas(config, wallet.address, encodeFunctionData({ abi: registry.abi, functionName: "register", args }), registry.address);
-  await currentWallet(config, expected);
+  await currentWallet(config, wallet.address);
   onStage("wallet");
   const start = performance.now();
   const hash = await registry.write.register(args, { gas });

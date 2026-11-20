@@ -10,7 +10,7 @@ export interface Configuration {
   pendingOwner?: Address;
   walletDeploymentAvailable?: boolean; explorerUrl?: string | null;
 }
-export interface ContentRecord { contentHash: bigint; protocolVersion: bigint; registrant: Address; registeredAt: bigint; exists: boolean }
+export interface ContentRecord { contentHash: bigint; protocolVersion: bigint; registeredAt: bigint; exists: boolean }
 export interface ProofResult {
   artifactId: string; proof: unknown; publicSignals: string[];
   solidity: { pA: string[]; pB: string[][]; pC: string[]; publicSignals: string[] };

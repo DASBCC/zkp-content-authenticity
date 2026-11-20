@@ -139,11 +139,11 @@ contract ContentRegistryTest is Test {
         _expectRejection(_signals(), ContentRegistry.AuthorizationRootDisabled.selector);
     }
 
-    /// @notice Comprueba la versión, la raíz, la identidad y los tres componentes del dominio.
+    /// @notice Comprueba la versión, la raíz y el dominio del protocolo.
     /// @dev Entradas. Sin parámetros. Usa el fixture de la prueba. Salida. Completa las aserciones o revierte si alguna falla.
     function test_RechazaContextosYVersionesIncorrectos() public {
         registry.setAuthorizedSourcesRoot(ROOT);
-        uint256[8] memory inputs = _signals();
+        uint256[5] memory inputs = _signals();
         inputs[1] = 2;
         _expectRejection(inputs, ContentRegistry.UnsupportedProtocolVersion.selector);
 
@@ -152,52 +152,28 @@ contract ContentRegistryTest is Test {
         _expectRejection(inputs, ContentRegistry.UnauthorizedRoot.selector);
 
         inputs = _signals();
-        inputs[4] = uint256(uint160(OTHER));
-        _expectRejection(inputs, ContentRegistry.WrongRegistrant.selector);
-
-        inputs = _signals();
-        inputs[5] = block.chainid + 1;
-        _expectRejection(inputs, ContentRegistry.WrongChain.selector);
-
-        inputs = _signals();
-        inputs[6] = uint256(uint160(OTHER));
-        _expectRejection(inputs, ContentRegistry.WrongRegistry.selector);
-
-        inputs = _signals();
-        inputs[7] += 1;
+        inputs[4] += 1;
         _expectRejection(inputs, ContentRegistry.InvalidProtocolDomain.selector);
     }
 
-    /// @notice Rechaza la copia de una autorización presentada desde otra cuenta.
+    /// @notice Verifica la prueba también cuando la presenta otra cuenta.
     /// @dev Entradas. Sin parámetros. Usa el fixture de la prueba. Salida. Completa las aserciones o revierte si alguna falla.
-    function test_RechazaRegistranteDistintoDelRemitente() public {
+    function test_OtraCuentaTambienRequierePruebaValida() public {
         registry.setAuthorizedSourcesRoot(ROOT);
-        uint256[8] memory inputs = _signals();
-        vm.expectRevert(ContentRegistry.WrongRegistrant.selector);
+        uint256[5] memory inputs = _signals();
+        vm.expectRevert(ContentRegistry.InvalidProof.selector);
         vm.prank(OTHER);
         _registerEmptyProof(inputs);
         _assertUnchanged(CONTENT, NULLIFIER);
     }
 
-    /// @notice Impide que truncar una dirección de más de 160 bits cambie el contexto probado.
-    /// @dev Entradas. Sin parámetros. Usa el fixture de la prueba. Salida. Completa las aserciones o revierte si alguna falla.
-    function test_RechazaDireccionesConBitsSuperiores() public {
-        registry.setAuthorizedSourcesRoot(ROOT);
-        uint256[8] memory inputs = _signals();
-        inputs[4] += uint256(1) << 160;
-        _expectRejection(inputs, ContentRegistry.WrongRegistrant.selector);
-        inputs = _signals();
-        inputs[6] += uint256(1) << 160;
-        _expectRejection(inputs, ContentRegistry.WrongRegistry.selector);
-    }
-
-    /// @notice Comprueba el límite del campo para cada una de las ocho señales públicas.
+    /// @notice Comprueba el límite del campo para cada una de las cinco señales públicas.
     /// @dev Entradas. Sin parámetros. Usa el fixture de la prueba. Salida. Completa las aserciones o revierte si alguna falla.
     function test_RechazaTodasLasSenalesFueraDelCampo() public {
         registry.setAuthorizedSourcesRoot(ROOT);
         uint256 modulus = registry.FIELD_MODULUS();
-        for (uint256 index = 0; index < 8; index++) {
-            uint256[8] memory inputs = _signals();
+        for (uint256 index = 0; index < 5; index++) {
+            uint256[5] memory inputs = _signals();
             inputs[index] = modulus;
             vm.expectRevert(abi.encodeWithSelector(ContentRegistry.InvalidFieldElement.selector, index));
             _registerEmptyProof(inputs);
@@ -222,7 +198,7 @@ contract ContentRegistryTest is Test {
         uint256[2][2] memory pB;
         uint256[2] memory pC;
         pA[0] = type(uint256).max;
-        uint256[8] memory inputs = _signals();
+        uint256[5] memory inputs = _signals();
         vm.expectRevert(ContentRegistry.InvalidProof.selector);
         registry.register(pA, pB, pC, inputs);
         _assertUnchanged(CONTENT, NULLIFIER);
@@ -235,22 +211,18 @@ contract ContentRegistryTest is Test {
         assertFalse(record.exists);
         assertEq(record.contentHash, 0);
         assertEq(record.protocolVersion, 0);
-        assertEq(record.registrant, address(0));
         assertEq(record.registeredAt, 0);
     }
 
     /// @notice Construye señales de contexto coherentes para aislar la condición que prueba cada caso.
-    /// @dev Entradas. Sin parámetros. Usa el registro, la cadena y las constantes del ensayo.
-    /// @return Las ocho señales públicas en orden de protocolo.
-    function _signals() private view returns (uint256[8] memory) {
+    /// @dev Entradas. Sin parámetros. Usa el registro y las constantes del ensayo.
+    /// @return Las cinco señales públicas en orden de protocolo.
+    function _signals() private view returns (uint256[5] memory) {
         return [
             CONTENT,
             registry.PROTOCOL_VERSION(),
             ROOT,
             NULLIFIER,
-            uint256(uint160(address(this))),
-            block.chainid,
-            uint256(uint160(address(registry))),
             registry.PROTOCOL_DOMAIN()
         ];
     }
@@ -258,7 +230,7 @@ contract ContentRegistryTest is Test {
     /// @notice Presenta una prueba nula al verificador real, manteniendo el contexto indicado.
     /// @dev Salida. Intenta ejecutar el registro con puntos de prueba a cero. Propaga el resultado de la llamada como éxito o reversión.
     /// @param inputs Señales públicas del caso de prueba.
-    function _registerEmptyProof(uint256[8] memory inputs) private {
+    function _registerEmptyProof(uint256[5] memory inputs) private {
         uint256[2] memory pA;
         uint256[2][2] memory pB;
         uint256[2] memory pC;
@@ -269,7 +241,7 @@ contract ContentRegistryTest is Test {
     /// @dev Salida. Completa la comprobación o falla si el rechazo o el estado posterior difieren.
     /// @param inputs Señales públicas del intento de registro.
     /// @param errorSelector Selector del error esperado.
-    function _expectRejection(uint256[8] memory inputs, bytes4 errorSelector) private {
+    function _expectRejection(uint256[5] memory inputs, bytes4 errorSelector) private {
         vm.expectRevert(errorSelector);
         _registerEmptyProof(inputs);
         _assertUnchanged(inputs[0], inputs[3]);

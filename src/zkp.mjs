@@ -234,7 +234,7 @@ export async function ensureZkArtifacts(options = {}) {
     if (!manifest.files?.[name] || manifest.files[name].sha256 !== await fileHash(paths[name])) throw new Error(`Artefacto incompatible o alterado: ${name}`);
   }
   const key = JSON.parse(await readFile(paths.verificationKey, "utf8"));
-  if (key.protocol !== "groth16" || key.nPublic !== PUBLIC_SIGNAL_NAMES.length) throw new Error("La clave de verificación no corresponde a las ocho señales públicas");
+  if (key.protocol !== "groth16" || key.nPublic !== PUBLIC_SIGNAL_NAMES.length) throw new Error("La clave de verificación no corresponde a las cinco señales públicas");
   const identifier = createHash("sha256").update(JSON.stringify({ parameters: manifest.parameters, versions: manifest.versions, files: manifest.files, librarySha256: manifest.librarySha256, compilerSha256: manifest.compilerSha256 })).digest("hex");
   if (identifier !== manifest.artifactId) throw new Error("El identificador del manifiesto no coincide con sus archivos");
   return manifest;
@@ -295,7 +295,7 @@ export async function setupGroth16(options = {}) {
     const template = await readFile(path.join(packageRoot("snarkjs"), "templates/verifier_groth16.sol.ejs"), "utf8");
     const verifier = await zKey.exportSolidityVerifier(paths.zkey, { groth16: template });
     await mkdir(path.dirname(paths.verifier), { recursive: true });
-    await writeFile(paths.verifier, "/** Verificador Groth16 generado por snarkjs para las ocho señales públicas del protocolo. */\n" + verifier);
+    await writeFile(paths.verifier, "/** Verificador Groth16 generado por snarkjs para las cinco señales públicas del protocolo. */\n" + verifier);
     const files = {};
     for (const name of ["sourceCircuit", "entry", "r1cs", "wasm", "sym", "ptau", "zkey", "verificationKey", "verifier"]) {
       files[name] = { path: path.relative(process.cwd(), paths[name]).replaceAll("\\", "/"), sha256: await fileHash(paths[name]) };
@@ -325,12 +325,12 @@ export async function setupGroth16(options = {}) {
 }
 
 /**
- * Normaliza las ocho señales públicas sin convertir enteros criptográficos a Number.
- * Entradas. Arreglo con las ocho señales públicas en orden de protocolo.
+ * Normaliza las cinco señales públicas sin convertir enteros criptográficos a Number.
+ * Entradas. Arreglo con las cinco señales públicas en orden de protocolo.
  * Salida. Arreglo equivalente de cadenas decimales canónicas.
  */
 function normalizePublicSignals(values) {
-  if (!Array.isArray(values) || values.length !== PUBLIC_SIGNAL_NAMES.length) throw new TypeError("Se requieren exactamente ocho señales públicas");
+  if (!Array.isArray(values) || values.length !== PUBLIC_SIGNAL_NAMES.length) throw new TypeError("Se requieren exactamente cinco señales públicas");
   const result = [];
   for (let index = 0; index < values.length; index++) result.push(parseField(values[index], PUBLIC_SIGNAL_NAMES[index]).toString());
   return result;
@@ -351,8 +351,6 @@ function normalizeCircuitInputs(input) {
   if (BigInt(result.protocolVersion) !== PROTOCOL_VERSION || BigInt(result.protocolDomain) !== PROTOCOL_DOMAIN) throw new RangeError("Versión o dominio de protocolo no admitidos");
   if (BigInt(result.sourceId) === 0n) throw new RangeError("sourceId debe ser positivo");
   if (BigInt(result.nonce) === 0n || BigInt(result.nonce) >= (1n << BigInt(NONCE_BITS))) throw new RangeError("El nonce debe ser no nulo y ocupar como máximo 248 bits");
-  if (BigInt(result.chainId) === 0n || BigInt(result.chainId) >= (1n << 64n)) throw new RangeError("chainId debe ser positivo y menor que 2^64");
-  for (const name of ["registrant", "registryAddress"]) if (BigInt(result[name]) >= (1n << 160n)) throw new RangeError(`${name} excede una dirección EVM de 20 bytes`);
   for (const name of ["merklePathElements", "merklePathIndices"]) {
     if (!Array.isArray(input[name]) || input[name].length !== MERKLE_DEPTH) throw new TypeError(`Longitud incorrecta de ${name}`);
     result[name] = [];
@@ -378,11 +376,10 @@ export async function createProofInputs(authorizationPackage, membership) {
   if (parseField(membership.sourceId) !== authorization.sourceId) throw new Error("La fuente de la ruta no coincide con la autorización");
   for (let index = 0; index < 2; index++) if (parseField(membership.publicKey[index]) !== record.publicKey[index]) throw new Error("La clave de la ruta no coincide con la firma");
   const context = authorization.context;
-  const nullifier = await calculateNullifier({ sourceId: authorization.sourceId, nonce: authorization.nonce, protocolVersion: authorization.protocolVersion, chainId: context.chainId, registryAddress: context.registryAddress });
+  const nullifier = await calculateNullifier({ sourceId: authorization.sourceId, nonce: authorization.nonce, protocolVersion: authorization.protocolVersion });
   return normalizeCircuitInputs({
     contentHash: authorization.contentHash, protocolVersion: authorization.protocolVersion,
-    authorizedSourcesRoot: membership.root, nullifier, registrant: BigInt(context.registrant),
-    chainId: context.chainId, registryAddress: BigInt(context.registryAddress), protocolDomain: context.protocolDomain,
+    authorizedSourcesRoot: membership.root, nullifier, protocolDomain: context.protocolDomain,
     sourceId: authorization.sourceId, nonce: authorization.nonce, publicKeyX: record.publicKey[0], publicKeyY: record.publicKey[1],
     R8x: record.signature.R8[0], R8y: record.signature.R8[1], S: record.signature.S,
     merklePathElements: membership.merklePathElements, merklePathIndices: membership.merklePathIndices,
@@ -423,7 +420,7 @@ export async function calculateWitness(inputs, options = {}) {
 
 /**
  * Convierte la prueba al orden de coordenadas esperado por el verificador Solidity y por viem.
- * Entradas. Prueba Groth16 y sus ocho señales públicas.
+ * Entradas. Prueba Groth16 y sus cinco señales públicas.
  * Salida. Promesa de un objeto con pA, pB, pC y publicSignals como tuplas de BigInt.
  */
 export async function formatSolidityProof(proof, publicSignals) {
