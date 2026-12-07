@@ -1,6 +1,6 @@
 /** Conserva la configuración privada del servicio y prepara claves y despliegues locales mediante una operación explícita. */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deployContracts, loadDeployment, saveDeployment, transactionWallet } from "../src/blockchain.ts";
 import type { BlockchainConnection } from "../src/blockchain.ts";
@@ -9,6 +9,53 @@ import { generatePrivateKey, loadPrivateKey, savePrivateKey } from "../src/key-m
 import { derivePublicKey } from "../src/eddsa.mjs";
 import { buildAuthorizedSourcesTree } from "../src/merkle.mjs";
 import type { WebRuntime } from "./app.ts";
+
+type LocalSources = Pick<WebRuntime, "sourceId" | "sourceKeyFile" | "sourcesFile" | "sourceKeys">;
+
+/**
+ * Recupera enlaces de claves locales comprobando sus claves públicas contra las fuentes autorizadas.
+ * Los archivos de rotaciones anteriores solo sirven si todavía coinciden con la fuente vigente.
+ */
+async function localSigningSources(config: LocalSources, sources: Awaited<ReturnType<typeof buildAuthorizedSourcesTree>>["sources"]) {
+  const publicKeys = new Map<string, string>();
+  const checked = new Set<string>();
+  const wantedKeys = new Set(sources.map(source => source.publicKey.join(",")));
+
+  async function tryKey(filename: string) {
+    if (!filename || checked.has(filename)) return;
+    checked.add(filename);
+    let seed: Uint8Array | undefined;
+    try {
+      seed = await loadPrivateKey({ filePath: filename, env: {} });
+      const publicKey = (await derivePublicKey(seed)).join(",");
+      if (wantedKeys.has(publicKey) && !publicKeys.has(publicKey)) publicKeys.set(publicKey, filename);
+    } catch {
+      // Un archivo inaccesible o inválido no se considera disponible para firmar.
+    } finally {
+      seed?.fill(0);
+    }
+  }
+
+  for (const filename of [config.sourceKeyFile, ...Object.values(config.sourceKeys ?? {})]) await tryKey(filename);
+  if (publicKeys.size < wantedKeys.size) {
+    const directory = path.dirname(config.sourcesFile);
+    for (const file of await readdir(directory, { withFileTypes: true })) {
+      if (file.isFile() && /^source-(?:private|[\da-f-]{36})\.json$/i.test(file.name)) {
+        await tryKey(path.join(directory, file.name));
+      }
+      if (publicKeys.size === wantedKeys.size) break;
+    }
+  }
+
+  const sourceKeys: Record<string, string> = {};
+  for (const source of sources) {
+    const filename = publicKeys.get(source.publicKey.join(","));
+    if (filename) sourceKeys[source.sourceId.toString()] = filename;
+  }
+  const sourceId = sourceKeys[config.sourceId] ? config.sourceId : Object.keys(sourceKeys)[0];
+  if (!sourceId) return;
+  return { sourceId, sourceKeyFile: sourceKeys[sourceId], sourceKeys };
+}
 
 /**
  * Persiste configuración operativa fuera de la carpeta pública y sin imprimir claves.
@@ -44,6 +91,18 @@ export async function loadRuntime(connection: BlockchainConnection): Promise<Web
   if (existsSync(localFile) && !deploymentOverride) {
     const runtime = JSON.parse(await readFile(localFile, "utf8")) as WebRuntime;
     runtime.runtimeFile = localFile;
+    if (runtime.experimental && await isLocal(connection)) {
+      const signing = await (async () => {
+        const tree = await buildAuthorizedSourcesTree(JSON.parse(await readFile(runtime.sourcesFile, "utf8")));
+        return localSigningSources(runtime, tree.sources);
+      })().catch(() => undefined);
+      if (!signing) return { ...runtime, signingEnabled: false };
+      if (runtime.sourceId !== signing.sourceId || runtime.sourceKeyFile !== signing.sourceKeyFile ||
+        JSON.stringify(runtime.sourceKeys) !== JSON.stringify(signing.sourceKeys)) {
+        Object.assign(runtime, signing);
+        await persistRuntime(runtime);
+      }
+    }
     return runtime;
   }
   const selectedEnvironment = connection.networkName === configuredNetwork ? process.env : {};
@@ -69,22 +128,33 @@ export async function initializeLocalRuntime(connection: BlockchainConnection, r
   if (!await isLocal(connection)) throw new Error("La preparación experimental solo se permite en el nodo local 31337.");
   const root = path.resolve(process.env.WEB_DATA_DIRECTORY || ".local-web");
   await mkdir(root, { recursive: true });
-  const sourceKeyFile = path.join(root, "source-private.json");
-  const sourcesFile = path.join(root, "sources.json");
-  let seed: Uint8Array | undefined;
-  try {
-    if (!existsSync(sourceKeyFile)) { seed = generatePrivateKey(); await savePrivateKey(sourceKeyFile, seed); }
-    else seed = await loadPrivateKey({ filePath: sourceKeyFile, env: {} });
-    if (!existsSync(sourcesFile)) await writeFile(sourcesFile, stringifyCrypto([{ sourceId: 1n, publicKey: await derivePublicKey(seed) }]) + "\n", { flag: "wx", mode: 0o600 });
-    const tree = await buildAuthorizedSourcesTree(JSON.parse(await readFile(sourcesFile, "utf8")));
-    const deployment = await deployContracts(connection, tree.root);
-    await saveDeployment(deployment, process.env.WEB_DATA_DIRECTORY ? path.join(root, "deployment.json") : undefined);
-    const runtime: WebRuntime = { deployment, experimental: true, signingEnabled: true, sourceId: "1", sourceKeyFile, sourcesFile,
-      sourceKeys: { "1": sourceKeyFile }, runtimeFile: path.join(root, "runtime.json"),
-      allowedRegistrants: [...new Set([deployment.owner.toLowerCase(), ...registrants.map(/* Normaliza cuentas aprobadas durante la preparación. Entradas. Dirección aprobada durante la preparación. Salida. Dirección EVM canónica. */ (address) => canonicalAddress(address, "registrante"))])], walletRpcUrl: "http://127.0.0.1:8545" };
-    await persistRuntime(runtime);
-    return runtime;
-  } finally { seed?.fill(0); }
+  const runtimeFile = path.join(root, "runtime.json");
+  const saved = existsSync(runtimeFile) ? JSON.parse(await readFile(runtimeFile, "utf8")) as WebRuntime : undefined;
+  const previous = saved?.experimental ? saved : undefined;
+  const sourceKeyFile = previous?.sourceKeyFile || path.join(root, "source-private.json");
+  const sourcesFile = previous?.sourcesFile || path.join(root, "sources.json");
+  const sourceId = previous?.sourceId ?? "1";
+
+  if (!existsSync(sourcesFile)) {
+    const keyExists = existsSync(sourceKeyFile);
+    const seed = keyExists ? await loadPrivateKey({ filePath: sourceKeyFile, env: {} }) : generatePrivateKey();
+    try {
+      if (!keyExists) await savePrivateKey(sourceKeyFile, seed);
+      await writeFile(sourcesFile, stringifyCrypto([{ sourceId, publicKey: await derivePublicKey(seed) }]) + "\n", { flag: "wx", mode: 0o600 });
+    } finally { seed.fill(0); }
+  }
+
+  const tree = await buildAuthorizedSourcesTree(JSON.parse(await readFile(sourcesFile, "utf8")));
+  const signing = await localSigningSources({ sourceId, sourceKeyFile, sourcesFile, sourceKeys: previous?.sourceKeys }, tree.sources);
+  if (!signing && tree.sources.length > 0) throw new Error("No hay una clave local que corresponda a las fuentes autorizadas.");
+
+  const deployment = await deployContracts(connection, tree.root);
+  await saveDeployment(deployment, process.env.WEB_DATA_DIRECTORY ? path.join(root, "deployment.json") : undefined);
+  const runtime: WebRuntime = { deployment, experimental: true, signingEnabled: Boolean(signing), sourcesFile, runtimeFile,
+    ...(signing ?? { sourceId, sourceKeyFile, sourceKeys: {} }),
+    allowedRegistrants: [...new Set([deployment.owner.toLowerCase(), ...registrants.map(/* Normaliza cuentas aprobadas durante la preparación. Entradas. Dirección aprobada durante la preparación. Salida. Dirección EVM canónica. */ (address) => canonicalAddress(address, "registrante"))])], walletRpcUrl: "http://127.0.0.1:8545" };
+  await persistRuntime(runtime);
+  return runtime;
 }
 
 /**
