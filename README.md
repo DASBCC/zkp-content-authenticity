@@ -489,6 +489,14 @@ Referencia histórica de Fase 2, con el circuito anterior de ocho señales, en `
 
 Las coordenadas ABI ocupan 256 bytes sin señales ni selector. `proofBytes` mide JSON. El gas real procede de recibos y la estimación RPC se distingue. La confirmación local no representa finalidad o latencia de Amoy.
 
+### Ensayo multimedia
+
+Coloca tus imágenes, audios o videos directamente en `data/` y ejecuta `npm run ensayo:multimedia`. El comando toma los formatos multimedia reconocidos por su extensión, en orden de nombre. Si encuentra archivos multimedia en esa carpeta, usa únicamente esos archivos. Cuando la carpeta está vacía de multimedia, usa la muestra pública.
+
+Para reproducir el ensayo del paper, ejecuta `npm run ensayo:multimedia -- --corpus`. Agrega `--limit 3` para demostrar el flujo con una imagen, un audio y un video. El [manifiesto](samples/multimedia-publica.json) identifica los 90 archivos, sus URL, créditos, condiciones de uso y SHA-256. Las imágenes JPEG y los videos MP4 provienen de la biblioteca de la NASA. Los audios WAV provienen de Free Spoken Digit Dataset. El comando descarga los archivos de la muestra que falten y los conserva en `data/multimedia-publica/`.
+
+El script usa un registro nuevo en la red local de Hardhat. Para cada archivo registra una autorización, vuelve a calcular la huella para consultar el original, consulta una copia con un byte cambiado y confirma que el contrato rechaza el duplicado. El informe por archivo queda en `metrics/runs/`.
+
 ## Modelo de seguridad
 
 El permiso de wallet autentica y limita la solicitud; no reemplaza firma de fuente ni ZKP. Desafíos de dos minutos, cuerpos JSON de hasta 128 KiB, cuotas y cola limitada; trabajos con expiración. Las escrituras exigen origen configurado y el proxy permite solo lectura. El contrato comprueba contexto y uso único. La administración no puede registrar sin prueba. El modo experimental es explícito y no se habilita automáticamente en redes externas.

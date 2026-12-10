@@ -39,6 +39,8 @@
     "chain:query": "node --import tsx scripts/blockchain-cli.ts query",
     "prezk:demo": "npm run zk:setup && npm run build",
     "zk:demo": "node --import tsx scripts/blockchain-cli.ts demo",
+    "preensayo:multimedia": "npm run zk:setup && hardhat build",
+    "ensayo:multimedia": "node --import tsx scripts/ensayo-multimedia.ts",
     "web:test": "node --import tsx --test --test-concurrency=1 test/web-service.test.ts test/web-client.test.ts",
     "web:dev": "node --import tsx scripts/web-cli.ts dev",
     "web:build": "tsc -p web/tsconfig.json && vite build",
