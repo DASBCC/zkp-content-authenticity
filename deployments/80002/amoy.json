@@ -1,0 +1,20 @@
+{
+  "format": "content-authenticity-deployment-v1",
+  "network": "amoy",
+  "chainId": "80002",
+  "verifierAddress": "0x118b4447091b30704e5e599b9d890895433addb6",
+  "registryAddress": "0x6e6e913a867ddb5c6b804902abea18760ccf4864",
+  "owner": "0xa70c55497ead474df12d755a9779661b47a0f15e",
+  "artifactId": "bc717283d5fa717341c0fae13bff370f9f9a913086c1ce0f0acf5e9df5b171e7",
+  "ephemeral": false,
+  "createdAt": "2026-12-11T15:06:44.621Z",
+  "transactions": {
+    "verifier": "0x58c752c70117d80aa7fd9da3c5a0b9d5ae2d7ca3ee8e7d53b4931653c665beb5",
+    "registry": "0x8c78a7e280232fa8b46474c4c76bacc794083b913b9b285991609531e3d58ba7",
+    "root": "0x49e7ff715653593d32c6b2fcef42288c32651aa775e5ad50c288a7181f68a714"
+  },
+  "codeHashes": {
+    "verifier": "0x994365da7b582b0ee9329fa45d85c32f99a1c2176aaf3354f8d973664a5578f5",
+    "registry": "0x041d80651fff8139765c1130ed8e027768759cc2db8cb9ba13afecc53b526689"
+  }
+}

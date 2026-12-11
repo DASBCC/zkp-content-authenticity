@@ -5,6 +5,8 @@ import type { Address, EIP1193Provider, Hash, Hex } from "viem";
 import type { Configuration, ContentRecord, ProofResult, PublicReceipt, Stage, WalletProvider } from "./types.ts";
 import { ApplicationError } from "./errors.ts";
 
+const AMOY_MIN_PRIORITY_FEE = 25_000_000_000n;
+
 // La cuenta de laboratorio solo existe después de una elección explícita y su token permanece en memoria.
 let localProvider: WalletProvider | undefined;
 let localSessionToken: string | undefined;
@@ -90,17 +92,28 @@ export function publicClient(config: Configuration) {
 }
 
 /**
- * Estima la operación exacta y añade un 20 % de margen, sin superar el gas permitido por el bloque.
+ * Estima el límite de gas de la operación y la prioridad exigida por Amoy.
  * Entradas. Configuración, cuenta remitente, datos y destino opcional de la transacción.
- * Salida. Promesa del límite de gas estimado con margen, como BigInt.
+ * Salida. Opciones de gas y, en Amoy, de comisión para la wallet.
  */
-export async function estimateOperationGas(config: Configuration, account: Address, data: Hex, to?: Address) {
+export async function estimateTransactionOptions(config: Configuration, account: Address, data: Hex, to?: Address) {
   const client = publicClient(config);
-  const [estimate, block] = await Promise.all([client.estimateGas({ account, data, to, value: 0n }), client.getBlock({ blockTag: "latest" })]);
+  const priority = config.network === "amoy"
+    ? client.request({ method: "eth_maxPriorityFeePerGas" }).then(value => BigInt(value)).catch(() => AMOY_MIN_PRIORITY_FEE)
+    : undefined;
+  const [estimate, block, suggestedPriorityFee] = await Promise.all([
+    client.estimateGas({ account, data, to, value: 0n }), client.getBlock({ blockTag: "latest" }), priority,
+  ]);
   if (estimate <= 0n || block.gasLimit <= 0n || estimate > block.gasLimit) throw new ApplicationError("GAS_LIMIT_EXCEEDED", "El gas necesario para esta operación supera el límite disponible en la red.");
   // La división redondea hacia arriba para conservar el margen también con cantidades que no sean múltiplos de cinco.
   const buffered = estimate + (estimate + 4n) / 5n;
-  return buffered > block.gasLimit ? block.gasLimit : buffered;
+  const gas = buffered > block.gasLimit ? block.gasLimit : buffered;
+  if (suggestedPriorityFee === undefined) return { gas };
+  if (block.baseFeePerGas == null) throw new ApplicationError("RPC_UNAVAILABLE", "No se pudo obtener la tarifa base de Polygon Amoy.");
+
+  // Amoy rechaza prioridades por debajo de 25 Gwei aunque el RPC sugiera un valor menor.
+  const maxPriorityFeePerGas = suggestedPriorityFee < AMOY_MIN_PRIORITY_FEE ? AMOY_MIN_PRIORITY_FEE : suggestedPriorityFee;
+  return { gas, maxPriorityFeePerGas, maxFeePerGas: 2n * block.baseFeePerGas + maxPriorityFeePerGas };
 }
 
 /**
@@ -280,11 +293,11 @@ export async function registerContent(config: Configuration, proof: ProofResult,
   const value = proof.solidity;
   const args = [value.pA.map(BigInt), value.pB.map(/* Convierte cada pareja manteniendo el orden exportado por snarkjs. Entradas. Par de coordenadas de pB. Salida. Par equivalente de BigInt en el mismo orden. */ (pair) => pair.map(BigInt)), value.pC.map(BigInt), value.publicSignals.map(BigInt)];
   await client.simulateContract({ address: registry.address, abi: registry.abi, functionName: "register", args, account: wallet.address });
-  const gas = await estimateOperationGas(config, wallet.address, encodeFunctionData({ abi: registry.abi, functionName: "register", args }), registry.address);
+  const options = await estimateTransactionOptions(config, wallet.address, encodeFunctionData({ abi: registry.abi, functionName: "register", args }), registry.address);
   await currentWallet(config, wallet.address);
   onStage("wallet");
   const start = performance.now();
-  const hash = await registry.write.register(args, { gas });
+  const hash = await registry.write.register(args, options);
   onStage("submitted", hash);
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: 180_000 });
   if (receipt.status !== "success") throw new ApplicationError("TX_REVERTED", "La transacción fue revertida. El archivo no quedó registrado.");
@@ -303,9 +316,9 @@ export async function administerRoot(config: Configuration, root?: string): Prom
   const client = await registryClient(config);
   const registry = getContract({ address: config.registryAddress, abi: config.registryAbi, client: { public: client, wallet: wallet.client } });
   const data = root === undefined ? encodeFunctionData({ abi: registry.abi, functionName: "disableAuthorizedSourcesRoot" }) : encodeFunctionData({ abi: registry.abi, functionName: "setAuthorizedSourcesRoot", args: [BigInt(root)] });
-  const gas = await estimateOperationGas(config, wallet.address, data, registry.address);
+  const options = await estimateTransactionOptions(config, wallet.address, data, registry.address);
   await currentWallet(config, wallet.address);
-  const hash = root === undefined ? await registry.write.disableAuthorizedSourcesRoot([], { gas }) : await registry.write.setAuthorizedSourcesRoot([BigInt(root)], { gas });
+  const hash = root === undefined ? await registry.write.disableAuthorizedSourcesRoot([], options) : await registry.write.setAuthorizedSourcesRoot([BigInt(root)], options);
   if ((await client.waitForTransactionReceipt({ hash })).status !== "success") throw new ApplicationError("TX_REVERTED", "La operación administrativa fue revertida.");
   return hash;
 }
@@ -320,9 +333,9 @@ export async function transferAdministrator(config: Configuration, proposed?: Ad
   const client = await registryClient(config);
   const registry = getContract({ address: config.registryAddress, abi: config.registryAbi, client: { public: client, wallet: wallet.client } });
   const data = proposed ? encodeFunctionData({ abi: registry.abi, functionName: "transferOwnership", args: [proposed] }) : encodeFunctionData({ abi: registry.abi, functionName: "acceptOwnership" });
-  const gas = await estimateOperationGas(config, wallet.address, data, registry.address);
+  const options = await estimateTransactionOptions(config, wallet.address, data, registry.address);
   await currentWallet(config, wallet.address);
-  const hash = proposed ? await registry.write.transferOwnership([proposed], { gas }) : await registry.write.acceptOwnership([], { gas });
+  const hash = proposed ? await registry.write.transferOwnership([proposed], options) : await registry.write.acceptOwnership([], options);
   if ((await client.waitForTransactionReceipt({ hash })).status !== "success") throw new ApplicationError("TX_REVERTED", "La transferencia administrativa fue revertida.");
   return hash;
 }

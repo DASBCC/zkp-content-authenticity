@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test, afterEach } from "node:test";
 import { ApplicationError, errorMessage, short } from "../web/src/errors.ts";
-import { api, connectWallet, currentWallet, authorizedRequest, estimateOperationGas, selectNetwork, getSelectedNetwork } from "../web/src/services.ts";
+import { api, connectWallet, currentWallet, authorizedRequest, estimateTransactionOptions, selectNetwork, getSelectedNetwork } from "../web/src/services.ts";
 import type { Configuration } from "../web/src/types.ts";
 
 // Direcciones públicas de ensayo; los dobles unitarios no contienen claves privadas.
@@ -75,6 +75,7 @@ test("los errores separan rechazo, duplicado, replay, red y fallas operativas", 
   assert.match(errorMessage({ cause: { data: { originalError: { message: "transaction gas limit too high (cap: 16777216)" } } } }), /límite de gas/);
   assert.match(errorMessage({ cause: { message: "transaction gas too high" } }), /límite de gas/);
   assert.match(errorMessage({ cause: { name: "FeeCapTooHighError" } }), /comisión/);
+  assert.match(errorMessage({ cause: { details: "transaction gas price below minimum: gas tip cap 1500000000, minimum needed 25000000000" } }), /comisión.*baja/);
   assert.ok(!errorMessage(new Error("witness=secret" )).includes("secret"));
 });
 
@@ -83,24 +84,32 @@ test("los errores separan rechazo, duplicado, replay, red y fallas operativas", 
  * Entradas. Sin argumentos. Usa un nodo simulado, cuenta y datos de transacción.
  * Salida. Promesa sin valor. Comprueba el margen y los límites de gas.
  */
-test("estima el gas de los datos exactos y acota el margen al límite del bloque", async () => {
+test("estima el gas de la operación y respeta la tarifa mínima de Amoy", async () => {
   provider();
   let estimate = 500_001n;
   let blockLimit = 30_000_000n;
+  let priorityFee = 1_500_000_000n;
   const requests: { method: string; params: Record<string, string>[]; network: string | null }[] = [];
   /**
    * Simula el nodo para examinar la estimación de gas y el límite del bloque.
    * Entradas. URL ignorada y opciones con el cuerpo RPC.
    * Salida. Promesa de una respuesta JSON-RPC simulada. También captura la solicitud.
    */
-  globalThis.fetch = /* Responde exclusivamente a las dos consultas públicas utilizadas para estimar esta operación. */ async (_input, options) => {
-    const request = JSON.parse(options?.body as string);
+  globalThis.fetch = async (_input, options) => {
+    const request = JSON.parse(options?.body as string) as { id: number; method: string; params: Record<string, string>[] };
     requests.push({ ...request, network: new Headers(options?.headers).get("X-Traza-Network") });
-    assert.ok(["eth_estimateGas", "eth_getBlockByNumber"].includes(request.method));
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: request.method === "eth_estimateGas" ? "0x" + estimate.toString(16) : { number: "0x1", gasLimit: "0x" + blockLimit.toString(16), transactions: [] } }));
+    const responses: Record<string, unknown> = {
+      eth_estimateGas: "0x" + estimate.toString(16),
+      eth_getBlockByNumber: { number: "0x1", gasLimit: "0x" + blockLimit.toString(16), baseFeePerGas: "0x6fc23ac00", transactions: [] },
+      eth_maxPriorityFeePerGas: "0x" + priorityFee.toString(16),
+    };
+    assert.ok(Object.hasOwn(responses, request.method));
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: responses[request.method] }));
   };
   const target = { ...config, network: "amoy", chainId: "80002", rpcPath: "/rpc" };
-  assert.equal(await estimateOperationGas(target, ADDRESS, "0x1234"), 600_002n);
+  assert.deepEqual(await estimateTransactionOptions(target, ADDRESS, "0x1234"), {
+    gas: 600_002n, maxPriorityFeePerGas: 25_000_000_000n, maxFeePerGas: 85_000_000_000n,
+  });
   const transaction = requests.find(/* Localiza la simulación sin depender del orden de las consultas paralelas. Entradas. Solicitud RPC capturada. Salida. true si su método es eth_estimateGas. */ (request) => request.method === "eth_estimateGas")!;
   assert.equal(transaction.network, "amoy");
   assert.equal(transaction.params[0].from.toLowerCase(), ADDRESS);
@@ -108,12 +117,17 @@ test("estima el gas de los datos exactos y acota el margen al límite del bloque
   assert.equal(transaction.params[0].to, undefined);
   assert.equal(transaction.params[0].value, "0x0");
   blockLimit = 550_000n;
-  assert.equal(await estimateOperationGas(target, ADDRESS, "0xabcd", ADDRESS), blockLimit);
+  priorityFee = 31_000_000_000n;
+  assert.deepEqual(await estimateTransactionOptions(target, ADDRESS, "0xabcd", ADDRESS), {
+    gas: blockLimit, maxPriorityFeePerGas: 31_000_000_000n, maxFeePerGas: 91_000_000_000n,
+  });
   assert.equal(requests.findLast(/* Busca la última simulación aunque el bloque se haya consultado antes. Entradas. Solicitud RPC capturada. Salida. true si su método es eth_estimateGas. */ (request) => request.method === "eth_estimateGas")?.params[0].to, ADDRESS);
+  assert.deepEqual(await estimateTransactionOptions({ ...config, rpcPath: "/rpc" }, ADDRESS, "0x1234"), { gas: blockLimit });
+  assert.ok(!requests.some(request => request.network === "localhost" && request.method === "eth_maxPriorityFeePerGas"));
   estimate = blockLimit + 1n;
-  await assert.rejects(estimateOperationGas(target, ADDRESS, "0x1234"), /gas necesario/);
+  await assert.rejects(estimateTransactionOptions(target, ADDRESS, "0x1234"), /gas necesario/);
   estimate = 0n;
-  await assert.rejects(estimateOperationGas(target, ADDRESS, "0x1234"), /gas necesario/);
+  await assert.rejects(estimateTransactionOptions(target, ADDRESS, "0x1234"), /gas necesario/);
 });
 
 /**

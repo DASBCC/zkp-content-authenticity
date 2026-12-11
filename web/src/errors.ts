@@ -42,6 +42,7 @@ export function errorMessage(error: unknown): string {
     if (item.name?.includes("InsufficientFunds") || /insufficient funds/i.test(detail)) return "La wallet no tiene saldo suficiente para pagar el gas de la red seleccionada.";
     if (item.name === "GasLimitTooHighError" || /gas(?: limit)?(?: is)? too high|exceeds (?:the )?(?:block|transaction) gas limit|gas limit exceeds/i.test(detail)) return "El límite de gas solicitado supera el permitido por la red. Vuelve a intentar el despliegue para calcularlo de nuevo.";
     if (item.name === "FeeCapTooHighError" || /max fee per gas.*too high|gas price.*too high/i.test(detail)) return "La comisión por unidad de gas es demasiado alta. Revisa la comisión propuesta en MetaMask antes de volver a intentar.";
+    if (item.name === "FeeCapTooLowError" || /transaction gas price below minimum|gas tip cap.*minimum needed/i.test(detail)) return "La red rechazó la comisión por ser demasiado baja. Vuelve a intentar la operación con las tarifas actualizadas que propone Traza.";
     const name = item.data?.errorName;
     if (name && MESSAGES[name]) return MESSAGES[name];
     pending.push(item.cause, item.data, item.error, item.originalError);

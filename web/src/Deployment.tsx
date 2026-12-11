@@ -3,7 +3,7 @@ import { useState } from "react";
 import { encodeDeployData, encodeFunctionData, getContract } from "viem";
 import type { Abi, Address, Hash, Hex } from "viem";
 import type { Configuration } from "./types.ts";
-import { api, authorizedRequest, currentWallet, estimateOperationGas, publicClient, switchNetwork } from "./services.ts";
+import { api, authorizedRequest, currentWallet, estimateTransactionOptions, publicClient, switchNetwork } from "./services.ts";
 import { ApplicationError, errorMessage } from "./errors.ts";
 import { Icon, Notice, Value } from "./components.tsx";
 
@@ -67,9 +67,9 @@ export function Deployment({ config, account, refresh }: { config: Configuration
       operation = "Verifier";
       if (!draft.verifierTransaction) {
         setStage("1 de 3 · Estimando el gas del Verifier…");
-        const gas = await estimateOperationGas(config, account, encodeDeployData({ abi: draft.verifier.abi, bytecode: draft.verifier.bytecode }));
+        const options = await estimateTransactionOptions(config, account, encodeDeployData({ abi: draft.verifier.abi, bytecode: draft.verifier.bytecode }));
         setStage("1 de 3 · Confirma el despliegue del Verifier en tu wallet.");
-        draft.verifierTransaction = await (await wallet(account)).client.deployContract({ abi: draft.verifier.abi, bytecode: draft.verifier.bytecode, gas });
+        draft.verifierTransaction = await (await wallet(account)).client.deployContract({ abi: draft.verifier.abi, bytecode: draft.verifier.bytecode, ...options });
         save(draft);
       }
       setStage("Esperando confirmación del Verifier…");
@@ -79,9 +79,9 @@ export function Deployment({ config, account, refresh }: { config: Configuration
       operation = "Registry";
       if (!draft.registryTransaction) {
         setStage("2 de 3 · Estimando el gas del Registry…");
-        const gas = await estimateOperationGas(config, account, encodeDeployData({ abi: draft.registry.abi, bytecode: draft.registry.bytecode, args: [verifierReceipt.contractAddress] }));
+        const options = await estimateTransactionOptions(config, account, encodeDeployData({ abi: draft.registry.abi, bytecode: draft.registry.bytecode, args: [verifierReceipt.contractAddress] }));
         setStage("2 de 3 · Confirma el despliegue del Registry en tu wallet.");
-        draft.registryTransaction = await (await wallet(account)).client.deployContract({ abi: draft.registry.abi, bytecode: draft.registry.bytecode, args: [verifierReceipt.contractAddress], gas });
+        draft.registryTransaction = await (await wallet(account)).client.deployContract({ abi: draft.registry.abi, bytecode: draft.registry.bytecode, args: [verifierReceipt.contractAddress], ...options });
         save(draft);
       }
       setStage("Esperando confirmación del Registry…");
@@ -91,11 +91,11 @@ export function Deployment({ config, account, refresh }: { config: Configuration
       operation = "raíz autorizada";
       if (!draft.rootTransaction) {
         setStage("3 de 3 · Estimando el gas de la raíz autorizada…");
-        const gas = await estimateOperationGas(config, account, encodeFunctionData({ abi: draft.registry.abi, functionName: "setAuthorizedSourcesRoot", args: [BigInt(draft.root)] }), registryReceipt.contractAddress);
+        const options = await estimateTransactionOptions(config, account, encodeFunctionData({ abi: draft.registry.abi, functionName: "setAuthorizedSourcesRoot", args: [BigInt(draft.root)] }), registryReceipt.contractAddress);
         setStage("3 de 3 · Confirma la publicación de la raíz autorizada.");
         const active = await wallet(account);
         const registry = getContract({ address: registryReceipt.contractAddress, abi: draft.registry.abi, client: { public: client, wallet: active.client } });
-        draft.rootTransaction = await registry.write.setAuthorizedSourcesRoot([BigInt(draft.root)], { gas });
+        draft.rootTransaction = await registry.write.setAuthorizedSourcesRoot([BigInt(draft.root)], options);
         save(draft);
       }
       setStage("Esperando confirmación de la raíz autorizada…");

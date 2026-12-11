@@ -5,16 +5,16 @@
   "verifierAddress": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
   "registryAddress": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
   "owner": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
-  "artifactId": "03a340c17e3511faaf475e1c81c68aae74a964899b28a209acb82fddd8b0bc50",
+  "artifactId": "bc717283d5fa717341c0fae13bff370f9f9a913086c1ce0f0acf5e9df5b171e7",
   "ephemeral": true,
-  "createdAt": "2026-11-09T16:16:19.146Z",
+  "createdAt": "2026-12-11T14:25:56.752Z",
   "transactions": {
-    "verifier": "0xf310e8dd4f4af823df7c6c72042f19dc72bd6cd4208b75a80309e5f28ded38e3",
-    "registry": "0xe82b4a362ecba6a044c3ce445f1c059bc14946608bf7512df3514dfa61b51f3e",
-    "root": "0x53ae19c723f3f5b844b4719f42c2d79238150162ebbcf824fa3a30d9cc0c1c28"
+    "verifier": "0xcb5ceed2e6f22aed234365f6d3c94fb095a41e8a21d64b99badb2324db9f8e51",
+    "registry": "0x5407470f9bf1069c014a65b0c56c5f4e8388478002533b51ef64ae4ad1888967",
+    "root": "0xe0af1b47932bf7ebd17085df3cff0a1cc31fb3bd071aa6dbee4bf1f1b9f9b395"
   },
   "codeHashes": {
-    "verifier": "0x1305e6aa41e320d9e5e90fbe65c60918a7212efd2a01e1a481faa3f920f24e09",
-    "registry": "0xde97feb956a344d500fe4f4524421bb0661caea25b8c149ebaa5bd6d9fdc0769"
+    "verifier": "0x994365da7b582b0ee9329fa45d85c32f99a1c2176aaf3354f8d973664a5578f5",
+    "registry": "0xa6fc9672e1cd162702f05dbf37c1079fc391eedd5ae8e83877b1806e362ab4fc"
   }
 }
